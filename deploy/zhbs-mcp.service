@@ -1,0 +1,20 @@
+[Unit]
+Description=zhbs MCP Server
+After=network.target
+
+[Service]
+WorkingDirectory=/workspace/zhbs
+EnvironmentFile=-/workspace/zhbs/.env
+Environment=ZHBS_CONFIG=/workspace/zhbs/config.yaml
+Environment=ZHBS_ALLOWED_ROOTS=/workspace/zhbs:/workspace/data/zhbs/uploads:/workspace/data/zhbs/output
+Environment=ZHBS_MCP_TRANSPORT=streamable-http
+Environment=ZHBS_MCP_HOST=0.0.0.0
+Environment=ZHBS_MCP_PORT=8000
+ExecStart=/workspace/zhbs/.venv/bin/python -m zhbs.mcp_server
+Restart=always
+RestartSec=5
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

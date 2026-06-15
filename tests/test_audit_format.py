@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import time
+import zipfile
+from pathlib import Path
+from typing import Set
+
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt
+from fastapi.testclient import TestClient
+
+from zhbs import api_server
+from zhbs.audit import audit_bid_document
+from zhbs.audit.format_checker import audit_format_docx
+from zhbs.tasks import TaskStore
+
+
+def _simple_docx(path: Path, margin_cm: float = 2.5) -> Path:
+    doc = Document()
+    section = doc.sections[0]
+    section.top_margin = Cm(margin_cm)
+    section.bottom_margin = Cm(margin_cm)
+    section.left_margin = Cm(margin_cm)
+    section.right_margin = Cm(margin_cm)
+    doc.add_paragraph("一、 测试章节")
+    doc.add_paragraph("这是用于格式审核的正文段落。")
+    doc.save(path)
+    return path
+
+
+def _issue_codes(result: dict) -> Set[str]:
+    return {issue.get("code") for issue in result.get("issues", [])}
+
+
+def _set_outline_level(paragraph, level: int) -> None:
+    ppr = paragraph._p.get_or_add_pPr()
+    outline = OxmlElement("w:outlineLvl")
+    outline.set(qn("w:val"), str(level - 1))
+    ppr.append(outline)
+
+
+def test_fake_docx_returns_package_error(tmp_path: Path) -> None:
+    fake = tmp_path / "fake.docx"
+    fake.write_text("not a real docx", encoding="utf-8")
+
+    result = audit_format_docx(str(fake))
+
+    assert result["passed"] is False
+    assert "DOCX_PACKAGE" in _issue_codes(result)
+
+
+def test_requirements_yaml_drives_page_margin_rule(tmp_path: Path) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx", margin_cm=3.0)
+    requirements = tmp_path / "rules.yaml"
+    requirements.write_text(
+        """
+format:
+  page:
+    margins_cm:
+      top: 3.0
+      bottom: 3.0
+      left: 3.0
+      right: 3.0
+""".strip(),
+        encoding="utf-8",
+    )
+
+    default_result = audit_format_docx(str(docx))
+    custom_result = audit_format_docx(str(docx), str(requirements))
+
+    assert "PAGE_MARGIN" in _issue_codes(default_result)
+    assert "PAGE_MARGIN" not in _issue_codes(custom_result)
+
+
+def test_heading_detection_uses_style_and_outline_before_number_text(tmp_path: Path) -> None:
+    doc = Document()
+
+    h1 = doc.add_paragraph()
+    run = h1.add_run("一、 项目概况")
+    run.bold = True
+    run.font.size = Pt(16)
+
+    h2 = doc.add_paragraph()
+    run = h2.add_run("（一）资格要求")
+    run.bold = True
+    run.font.size = Pt(15)
+
+    body_item = doc.add_paragraph("（1）提供营业执照复印件")
+    body_item.paragraph_format.first_line_indent = Cm(0.74)
+    body_item.runs[0].font.size = Pt(10.5)
+
+    ascii_body_item = doc.add_paragraph("(2) 提供近三年业绩证明")
+    ascii_body_item.paragraph_format.first_line_indent = Cm(0.74)
+    ascii_body_item.runs[0].font.size = Pt(10.5)
+
+    styled_h3 = doc.add_paragraph("（1）技术响应", style="Heading 3")
+
+    outline_h4 = doc.add_paragraph("四级大纲标题")
+    _set_outline_level(outline_h4, 4)
+
+    docx = tmp_path / "headings.docx"
+    doc.save(docx)
+
+    result = audit_format_docx(str(docx))
+    section_texts = [section["text"] for section in result["sections"]]
+    section_levels = {section["text"]: section["level"] for section in result["sections"]}
+
+    assert "一、 项目概况" in section_texts
+    assert "（一）资格要求" in section_texts
+    assert "（1）提供营业执照复印件" not in section_texts
+    assert "(2) 提供近三年业绩证明" not in section_texts
+    assert section_levels["（1）技术响应"] == 3
+    assert section_levels["四级大纲标题"] == 4
+
+
+def test_audit_bid_document_can_generate_docx_report(tmp_path: Path) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+        generate_docx_report=True,
+    )
+
+    report_path = Path(result["files"]["docx_report"])
+    assert report_path.exists()
+    assert zipfile.is_zipfile(report_path)
+    assert "issues" in result["report"]
+    assert "summary" in result["report"]
+
+
+def test_audit_api_returns_docx_report_download(tmp_path: Path) -> None:
+    api_server.store = TaskStore(base_dir=tmp_path / "store")
+    api_server._ensure_dirs()
+    docx = _simple_docx(tmp_path / "bid.docx")
+    client = TestClient(api_server.app)
+
+    with docx.open("rb") as f:
+        response = client.post(
+            "/api/v1/audit",
+            files={"file": ("bid.docx", f, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            data={"generate_docx_report": "true"},
+        )
+
+    assert response.status_code == 200
+    audit_id = response.json()["audit_id"]
+    result = None
+    for _ in range(40):
+        status = client.get(f"/api/v1/audits/{audit_id}")
+        assert status.status_code == 200
+        if status.json()["status"] == "succeeded":
+            result_response = client.get(f"/api/v1/audits/{audit_id}/result")
+            assert result_response.status_code == 200
+            result = result_response.json()
+            break
+        time.sleep(0.1)
+
+    assert result is not None
+    assert "docx_report" in result["files"]
+    assert any(item["label"] == "docx_report" for item in result["downloads"])

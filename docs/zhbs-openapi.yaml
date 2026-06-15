@@ -1,0 +1,176 @@
+openapi: 3.0.3
+info:
+  title: zhbs 标书智能服务 API
+  version: 1.0.0
+  description: 招标文件解析与投标文件 DOCX 格式审核。
+paths:
+  /health:
+    get:
+      summary: 健康检查
+      responses:
+        "200":
+          description: 服务状态
+  /api/v1/extract:
+    post:
+      summary: 创建招标文件解析任务
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 招标文件，支持 .pdf、.docx
+                use_vl:
+                  type: boolean
+                  default: false
+                  description: 是否使用视觉模型处理扫描版 PDF
+      responses:
+        "200":
+          description: 任务已创建
+  /api/v1/tasks/{task_id}:
+    get:
+      summary: 查询解析任务状态
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 任务状态
+  /api/v1/tasks/{task_id}/result:
+    get:
+      summary: 获取解析结果
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 解析结果，包含项目基础信息和评分标准
+  /api/v1/tasks/{task_id}/files:
+    get:
+      summary: 获取解析输出文件列表
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 文件列表
+  /api/v1/tasks/{task_id}/files/{filename}:
+    get:
+      summary: 下载解析输出文件
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 文件二进制流
+  /api/v1/audit:
+    post:
+      summary: 创建投标文件格式审核任务
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 投标文件，仅支持 .docx
+                requirements_file:
+                  type: string
+                  format: binary
+                  description: 可选格式规则文件
+                return_detail:
+                  type: boolean
+                  default: true
+                  description: JSON 是否返回完整问题清单
+                generate_markdown:
+                  type: boolean
+                  default: true
+                  description: 是否生成 Markdown 报告
+                generate_docx_report:
+                  type: boolean
+                  default: false
+                  description: 是否额外生成 Word 审核报告
+      responses:
+        "200":
+          description: 审核任务已创建
+  /api/v1/audits/{audit_id}:
+    get:
+      summary: 查询审核任务状态
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 审核任务状态
+  /api/v1/audits/{audit_id}/result:
+    get:
+      summary: 获取格式审核结果
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 格式审核结果
+  /api/v1/audits/{audit_id}/files:
+    get:
+      summary: 获取审核输出文件列表
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 文件列表
+  /api/v1/audits/{audit_id}/files/{filename}:
+    get:
+      summary: 下载审核输出文件
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 文件二进制流

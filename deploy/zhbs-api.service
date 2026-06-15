@@ -1,0 +1,26 @@
+[Unit]
+Description=zhbs Bid Extraction API
+After=network.target
+
+[Service]
+WorkingDirectory=/workspace/zhbs
+EnvironmentFile=-/workspace/zhbs/.env
+Environment=ZHBS_CONFIG=/workspace/zhbs/config.yaml
+Environment=ZHBS_DATA_DIR=/workspace/data/zhbs
+Environment=ZHBS_UPLOAD_DIR=/workspace/data/zhbs/uploads
+Environment=ZHBS_OUTPUT_DIR=/workspace/data/zhbs/output
+Environment=ZHBS_TASK_DIR=/workspace/data/zhbs/tasks
+Environment=ZHBS_AUDIT_UPLOAD_DIR=/workspace/data/zhbs/audit-uploads
+Environment=ZHBS_AUDIT_OUTPUT_DIR=/workspace/data/zhbs/audit-output
+Environment=ZHBS_AUDIT_TASK_DIR=/workspace/data/zhbs/audit-tasks
+Environment=ZHBS_API_HOST=0.0.0.0
+Environment=ZHBS_API_PORT=8001
+Environment=ZHBS_API_WORKERS=2
+ExecStart=/workspace/zhbs/.venv/bin/python -m zhbs.api_server
+Restart=always
+RestartSec=5
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target
