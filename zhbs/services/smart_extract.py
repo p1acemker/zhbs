@@ -19,6 +19,7 @@ def extract_bid_document(
     config_path: str = "config.yaml",
     output_dir: Optional[str] = None,
     use_vl: bool = False,
+    template_file: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run the current smart extraction as one service interface.
 
@@ -31,4 +32,5 @@ def extract_bid_document(
         file_path=file_path,
         output_dir=output_dir,
         use_vl=use_vl,
+        template_file=template_file,
     )

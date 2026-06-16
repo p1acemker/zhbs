@@ -83,6 +83,7 @@ def _run_extract(task_id: str) -> None:
             config_path=task["config_path"],
             output_dir=str(task_output_dir),
             use_vl=task["options"]["use_vl"],
+            template_file=task.get("template_file"),
         )
         files = result.get("文件", result.get("鏂囦欢", {}))
         store.update(
@@ -194,6 +195,7 @@ def health() -> Dict[str, Any]:
 @app.post("/api/v1/extract")
 def create_extract_task(
     file: UploadFile = File(...),
+    template_file: Optional[UploadFile] = File(None),
     use_vl: bool = Form(False),
 ) -> Dict[str, Any]:
     """Upload a tender document and start an async extraction task."""
@@ -204,6 +206,16 @@ def create_extract_task(
     _assert_suffix(upload_path, EXTRACT_SUFFIXES, "仅支持 .pdf 和 .docx 文件")
     _save_upload(file, upload_path)
 
+    template_path = None
+    if template_file is not None and template_file.filename:
+        template_name = safe_filename(template_file.filename)
+        template_path_obj = store.upload_path(
+            task_id, f"template_{template_name}", task_type="extract"
+        )
+        _assert_suffix(template_path_obj, {".xlsx"}, "解析模板仅支持 .xlsx 文件")
+        _save_upload(template_file, template_path_obj)
+        template_path = str(template_path_obj)
+
     task = {
         "task_id": task_id,
         "task_type": "extract",
@@ -212,6 +224,7 @@ def create_extract_task(
         "progress": 0.0,
         "created_at": now_text(),
         "input_file": str(upload_path),
+        "template_file": template_path,
         "original_filename": filename,
         "config_path": str(_config_path()),
         "options": {

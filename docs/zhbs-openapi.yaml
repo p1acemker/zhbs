@@ -26,6 +26,10 @@ paths:
                   type: string
                   format: binary
                   description: 招标文件，支持 .pdf、.docx
+                template_file:
+                  type: string
+                  format: binary
+                  description: 可选解析模板，仅支持 .xlsx
                 use_vl:
                   type: boolean
                   default: false
