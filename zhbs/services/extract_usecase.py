@@ -14,7 +14,9 @@ from zhbs.core.llm_client import LLMClient
 from zhbs.document import DocumentIR, DocumentReader
 from zhbs.extraction.basic_info import extract_basic_info, extract_basic_info_vl
 from zhbs.extraction.scoring import extract_scoring
+from zhbs.extraction.template import parse_extraction_template
 from zhbs.output import write_extraction_tables
+from zhbs.output.template_workbook import write_template_workbook
 
 
 @dataclass
@@ -46,6 +48,7 @@ class ExtractBidDocumentUseCase:
         file_path: str,
         output_dir: Optional[str] = None,
         use_vl: bool = False,
+        template_file: Optional[str] = None,
     ) -> Dict[str, Any]:
         source = Path(file_path)
         if not source.exists():
@@ -57,6 +60,7 @@ class ExtractBidDocumentUseCase:
         file_type = source.suffix.lower()
         if file_type not in {".pdf", ".docx"}:
             raise ValueError("仅支持 .pdf 和 .docx 文件")
+        template = parse_extraction_template(template_file) if template_file else None
 
         print(f"处理: {source.name} ({file_type})")
         document = self.reader.read(str(source))
@@ -75,11 +79,16 @@ class ExtractBidDocumentUseCase:
 
         if use_vl and file_type == ".pdf":
             vl_client = LLMClient.from_config(self.config["vl"])
-            basic_info = extract_basic_info_vl(str(source), vl_client)
+            basic_info = extract_basic_info_vl(
+                str(source),
+                vl_client,
+                fields=[field.field_name for field in template.basic_fields] if template else None,
+            )
         else:
             basic_info = extract_basic_info(
                 str(source),
                 llm_client,
+                fields=[field.field_name for field in template.basic_fields] if template else None,
                 max_workers=self.config["extraction"]["max_workers"],
                 pages_per_batch=self.config["extraction"]["pages_per_batch"],
                 text_pages=text_pages,
@@ -104,15 +113,24 @@ class ExtractBidDocumentUseCase:
             public_result["评分标准"],
             str(table_path),
         )
+        files = {
+            "json": str(json_path),
+            "基础信息表和评分标准表": str(table_path),
+        }
+        if template_file:
+            template_table_path = target_dir / f"{stem}_模板回填表.xlsx"
+            files["模板回填表"] = write_template_workbook(
+                template_file,
+                public_result["项目基础信息"],
+                public_result["评分标准"],
+                str(template_table_path),
+            )
 
         bundle = ExtractionResult(
             metadata=metadata,
             basic_info=public_result["项目基础信息"],
             scoring=public_result["评分标准"],
-            files={
-                "json": str(json_path),
-                "基础信息表和评分标准表": str(table_path),
-            },
+            files=files,
         )
         return bundle.to_public_payload()
 
