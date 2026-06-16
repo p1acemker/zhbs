@@ -6,6 +6,9 @@ import pytest
 
 from zhbs.audit.template import (
     AuditTemplate,
+    PricingRule,
+    RequiredClauseRule,
+    StandardStatementRule,
     resolve_template_path,
     load_audit_template,
 )
@@ -84,4 +87,55 @@ def test_load_audit_template_rejects_unknown_suffix(tmp_path: Path) -> None:
     template_path.write_text("bad", encoding="utf-8")
 
     with pytest.raises(ValueError, match="仅支持"):
+        load_audit_template(str(template_path))
+
+
+def test_load_yaml_audit_template_applies_defaults_description_rule_count_and_strips(tmp_path: Path) -> None:
+    template_path = tmp_path / "template.yaml"
+    template_path.write_text(
+        """
+基础信息:
+  template_name: "  默认模板  "
+  description: "  用于投标文件审核  "
+必查条款:
+  - rule_id: "  REQ_DEFAULT  "
+    title: "  必查默认值  "
+风险语句:
+  - rule_id: "  RISK_DEFAULT  "
+    title: "  风险默认值  "
+标准语句:
+  - rule_id: "  STD_DEFAULT  "
+    title: "  标准默认值  "
+报价一致性:
+  - rule_id: "  PRICE_DEFAULT  "
+    title: "  报价默认值  "
+""",
+        encoding="utf-8",
+    )
+
+    template = load_audit_template(str(template_path))
+
+    assert template.name == "默认模板"
+    assert template.description == "用于投标文件审核"
+    assert template.rule_count == 4
+    assert template.required_rules[0].rule_id == "REQ_DEFAULT"
+    assert template.required_rules[0].title == "必查默认值"
+    assert template.required_rules[0].category == "content"
+    assert template.required_rules[0].check_mode == "keyword"
+    assert template.standard_rules[0].check_mode == "exact"
+    assert template.pricing_rules[0].check_mode == "presence"
+
+
+def test_rule_dataclass_defaults_match_planned_interface() -> None:
+    assert RequiredClauseRule(rule_id="REQ").category == "content"
+    assert RequiredClauseRule(rule_id="REQ").check_mode == "keyword"
+    assert StandardStatementRule(rule_id="STD").check_mode == "exact"
+    assert PricingRule(rule_id="PRICE").check_mode == "presence"
+
+
+def test_load_yaml_audit_template_rejects_non_mapping_root(tmp_path: Path) -> None:
+    template_path = tmp_path / "template.yaml"
+    template_path.write_text("- not-a-mapping\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="mapping"):
         load_audit_template(str(template_path))

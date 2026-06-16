@@ -19,12 +19,12 @@ DEFAULT_TEMPLATE_YAML = Path(__file__).resolve().parents[2] / "config" / "audit_
 class RequiredClauseRule:
     rule_id: str
     title: str = ""
-    category: str = ""
+    category: str = "content"
     severity: str = "WARN"
     requirement: str = ""
     keywords: List[str] = field(default_factory=list)
     expected_response: str = ""
-    check_mode: str = ""
+    check_mode: str = "keyword"
     suggestion: str = ""
 
 
@@ -45,7 +45,7 @@ class StandardStatementRule:
     section_hint: str = ""
     standard_text: str = ""
     acceptable_variants: List[str] = field(default_factory=list)
-    check_mode: str = ""
+    check_mode: str = "exact"
     severity: str = "WARN"
     suggestion: str = ""
 
@@ -55,7 +55,7 @@ class PricingRule:
     rule_id: str
     title: str = ""
     field_names: List[str] = field(default_factory=list)
-    check_mode: str = ""
+    check_mode: str = "presence"
     severity: str = "WARN"
     suggestion: str = ""
 
@@ -65,12 +65,22 @@ class AuditTemplate:
     source_path: str
     name: str = ""
     version: str = ""
+    description: str = ""
     llm_enabled: bool = True
     max_evidence_per_rule: int = 3
     required_rules: List[RequiredClauseRule] = field(default_factory=list)
     risk_rules: List[RiskStatementRule] = field(default_factory=list)
     standard_rules: List[StandardStatementRule] = field(default_factory=list)
     pricing_rules: List[PricingRule] = field(default_factory=list)
+
+    @property
+    def rule_count(self) -> int:
+        return (
+            len(self.required_rules)
+            + len(self.risk_rules)
+            + len(self.standard_rules)
+            + len(self.pricing_rules)
+        )
 
 
 def resolve_template_path(uploaded_path: Optional[str] = None) -> Optional[Path]:
@@ -97,11 +107,15 @@ def _load_yaml_template(path: Path) -> AuditTemplate:
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
 
+    if not isinstance(data, dict):
+        raise ValueError("YAML template root must be a mapping")
+
     basic = _as_dict(data.get("基础信息"))
     return AuditTemplate(
         source_path=str(path),
-        name=str(basic.get("template_name") or ""),
-        version=str(basic.get("version") or ""),
+        name=_text(basic.get("template_name")),
+        version=_text(basic.get("version")),
+        description=_text(basic.get("description")),
         llm_enabled=_parse_bool(basic.get("llm_enabled"), default=True),
         max_evidence_per_rule=_parse_int(basic.get("max_evidence_per_rule"), default=3),
         required_rules=[_required_rule(item) for item in _as_list(data.get("必查条款"))],
@@ -114,53 +128,53 @@ def _load_yaml_template(path: Path) -> AuditTemplate:
 def _required_rule(item: Any) -> RequiredClauseRule:
     row = _as_dict(item)
     return RequiredClauseRule(
-        rule_id=str(row.get("rule_id") or ""),
-        title=str(row.get("title") or ""),
-        category=str(row.get("category") or ""),
+        rule_id=_text(row.get("rule_id")),
+        title=_text(row.get("title")),
+        category=_text(row.get("category"), default="content"),
         severity=_normalize_severity(row.get("severity")),
-        requirement=str(row.get("requirement") or ""),
+        requirement=_text(row.get("requirement")),
         keywords=_split_semicolon_list(row.get("keywords")),
-        expected_response=str(row.get("expected_response") or ""),
-        check_mode=str(row.get("check_mode") or ""),
-        suggestion=str(row.get("suggestion") or ""),
+        expected_response=_text(row.get("expected_response")),
+        check_mode=_text(row.get("check_mode"), default="keyword"),
+        suggestion=_text(row.get("suggestion")),
     )
 
 
 def _risk_rule(item: Any) -> RiskStatementRule:
     row = _as_dict(item)
     return RiskStatementRule(
-        rule_id=str(row.get("rule_id") or ""),
-        title=str(row.get("title") or ""),
+        rule_id=_text(row.get("rule_id")),
+        title=_text(row.get("title")),
         severity=_normalize_severity(row.get("severity")),
         forbidden_patterns=_split_semicolon_list(row.get("forbidden_patterns")),
-        risk_reason=str(row.get("risk_reason") or ""),
-        suggestion=str(row.get("suggestion") or ""),
+        risk_reason=_text(row.get("risk_reason")),
+        suggestion=_text(row.get("suggestion")),
     )
 
 
 def _standard_rule(item: Any) -> StandardStatementRule:
     row = _as_dict(item)
     return StandardStatementRule(
-        rule_id=str(row.get("rule_id") or ""),
-        title=str(row.get("title") or ""),
-        section_hint=str(row.get("section_hint") or ""),
-        standard_text=str(row.get("standard_text") or ""),
+        rule_id=_text(row.get("rule_id")),
+        title=_text(row.get("title")),
+        section_hint=_text(row.get("section_hint")),
+        standard_text=_text(row.get("standard_text")),
         acceptable_variants=_split_semicolon_list(row.get("acceptable_variants")),
-        check_mode=str(row.get("check_mode") or ""),
+        check_mode=_text(row.get("check_mode"), default="exact"),
         severity=_normalize_severity(row.get("severity")),
-        suggestion=str(row.get("suggestion") or ""),
+        suggestion=_text(row.get("suggestion")),
     )
 
 
 def _pricing_rule(item: Any) -> PricingRule:
     row = _as_dict(item)
     return PricingRule(
-        rule_id=str(row.get("rule_id") or ""),
-        title=str(row.get("title") or ""),
+        rule_id=_text(row.get("rule_id")),
+        title=_text(row.get("title")),
         field_names=_split_semicolon_list(row.get("field_names")),
-        check_mode=str(row.get("check_mode") or ""),
+        check_mode=_text(row.get("check_mode"), default="presence"),
         severity=_normalize_severity(row.get("severity")),
-        suggestion=str(row.get("suggestion") or ""),
+        suggestion=_text(row.get("suggestion")),
     )
 
 
@@ -174,7 +188,7 @@ def _split_semicolon_list(value: Any) -> List[str]:
 
 
 def _normalize_severity(value: Any) -> str:
-    severity = str(value or "WARN").strip().upper()
+    severity = _text(value, default="WARN").upper()
     if severity in {"ERROR", "WARN", "INFO"}:
         return severity
     return "WARN"
@@ -205,3 +219,10 @@ def _as_dict(value: Any) -> Dict[str, Any]:
 
 def _as_list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else []
+
+
+def _text(value: Any, *, default: str = "") -> str:
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text if text else default
