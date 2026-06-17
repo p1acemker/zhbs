@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 from typing import Set
 
+import pytest
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from zhbs import api_server
 from zhbs.audit import audit_bid_document
 from zhbs.audit.format_checker import audit_format_docx
+from zhbs.audit.models import AuditFinding
 from zhbs.document.models import Block, DocumentIR
 from zhbs.tasks import TaskStore
 
@@ -216,6 +218,81 @@ def test_audit_bid_document_skips_statement_audit_when_disabled(tmp_path: Path) 
     report = result["report"]
     assert report["summary"]["statement_rules"] == 0
     assert not any(issue["code"] == "REQ_DELIVERY" for issue in report["issues"])
+
+
+def test_audit_bid_document_rejects_missing_standard_template_file(tmp_path: Path) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+
+    with pytest.raises(FileNotFoundError, match="standard_template_file"):
+        audit_bid_document(
+            bid_file=str(docx),
+            output_dir=str(tmp_path / "out"),
+            standard_template_file=str(tmp_path / "missing.yaml"),
+        )
+
+
+def test_audit_bid_document_counts_lowercase_statement_severities(tmp_path: Path, monkeypatch) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+    _patch_document_reader(monkeypatch, docx)
+    template = tmp_path / "standard.yaml"
+    template.write_text(
+        """
+基础信息:
+  template_name: 测试模板
+  llm_enabled: false
+""",
+        encoding="utf-8",
+    )
+
+    def fake_audit_statements(document, template, *, enable_llm=True, llm_judge=None):
+        return (
+            [
+                AuditFinding(
+                    check_id="LOWER_ERROR",
+                    category="content",
+                    severity="error",
+                    location={},
+                    message="lowercase error",
+                ),
+                AuditFinding(
+                    check_id="LOWER_WARN",
+                    category="content",
+                    severity="warn",
+                    location={},
+                    message="lowercase warn",
+                ),
+            ],
+            {
+                "statement_rules": 2,
+                "statement_passed": 0,
+                "content_issues": 2,
+                "pricing_rules": 0,
+                "pricing_issues": 0,
+            },
+            [],
+        )
+
+    monkeypatch.setattr(
+        "zhbs.audit.orchestrator.audit_format_docx",
+        lambda *args, **kwargs: {
+            "sections": [],
+            "issues": [],
+            "summary": {"headings": 0, "tables": 0, "images": 0, "body_paragraphs": 0},
+            "notes": [],
+        },
+    )
+    monkeypatch.setattr("zhbs.audit.orchestrator.audit_statements", fake_audit_statements)
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+        standard_template_file=str(template),
+    )
+
+    report = result["report"]
+    assert report["summary"]["errors"] == 1
+    assert report["summary"]["warnings"] == 1
+    assert report["passed"] is False
 
 
 def test_audit_bid_document_uses_default_standard_template_when_no_upload(tmp_path: Path, monkeypatch) -> None:

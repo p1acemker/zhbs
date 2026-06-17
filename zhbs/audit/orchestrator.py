@@ -7,22 +7,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-import yaml
-
 from zhbs.audit.format_checker import audit_format_docx
 from zhbs.audit.models import AuditReport
 from zhbs.audit.report import issue_suggestion
 from zhbs.audit.rules import load_rule_profile
 from zhbs.audit.statement import audit_statements
-from zhbs.audit.template import (
-    AuditTemplate,
-    RequiredClauseRule,
-    RiskStatementRule,
-    StandardStatementRule,
-    PricingRule,
-    load_audit_template,
-    resolve_template_path,
-)
+from zhbs.audit.template import load_audit_template, resolve_template_path
 from zhbs.document.reader import DocumentReader
 
 
@@ -75,12 +65,17 @@ class AuditOrchestrator:
             summary.update(ZERO_STATEMENT_SUMMARY)
         else:
             template_path = resolve_template_path(standard_template_file)
-            if template_path is None or not template_path.exists():
+            if template_path is None:
+                notes.append("未找到标准审核模板，已跳过语句级审核。")
+                summary.update(ZERO_STATEMENT_SUMMARY)
+            elif not template_path.exists():
+                if standard_template_file:
+                    raise FileNotFoundError(f"standard_template_file not found: {template_path}")
                 notes.append("未找到标准审核模板，已跳过语句级审核。")
                 summary.update(ZERO_STATEMENT_SUMMARY)
             else:
                 notes.append(f"标准审核模板: {template_path}")
-                template = _load_template(str(template_path))
+                template = load_audit_template(str(template_path))
                 document = self.reader.read(str(bid_path))
                 statement_findings, statement_summary, statement_notes = audit_statements(
                     document,
@@ -93,8 +88,8 @@ class AuditOrchestrator:
                 notes.extend(statement_notes)
                 summary.update(statement_summary)
 
-        errors = sum(1 for issue in issues if issue.get("severity") == "ERROR")
-        warnings = sum(1 for issue in issues if issue.get("severity") == "WARN")
+        errors = sum(1 for issue in issues if str(issue.get("severity", "")).upper() == "ERROR")
+        warnings = sum(1 for issue in issues if str(issue.get("severity", "")).upper() == "WARN")
         summary["errors"] = errors
         summary["warnings"] = warnings
 
@@ -114,136 +109,3 @@ def _format_issue(issue: Dict[str, Any]) -> Dict[str, Any]:
     normalized["category"] = "format"
     normalized["suggestion"] = normalized.get("suggestion") or issue_suggestion(normalized)
     return normalized
-
-
-def _load_template(path: str) -> AuditTemplate:
-    template = load_audit_template(path)
-    if template.rule_count:
-        return template
-    return _load_unicode_yaml_template(path) or template
-
-
-def _load_unicode_yaml_template(path: str) -> Optional[AuditTemplate]:
-    template_path = Path(path).expanduser()
-    if template_path.suffix.lower() not in {".yaml", ".yml"}:
-        return None
-
-    with template_path.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        return None
-
-    basic = _as_dict(data.get("基础信息"))
-    return AuditTemplate(
-        source_path=str(template_path),
-        name=_text(basic.get("template_name")),
-        version=_text(basic.get("version")),
-        description=_text(basic.get("description")),
-        llm_enabled=_parse_bool(basic.get("llm_enabled"), default=True),
-        max_evidence_per_rule=_parse_int(basic.get("max_evidence_per_rule"), default=3),
-        required_rules=[_required_rule(item) for item in _as_list(data.get("必查条款"))],
-        risk_rules=[_risk_rule(item) for item in _as_list(data.get("风险语句"))],
-        standard_rules=[_standard_rule(item) for item in _as_list(data.get("标准语句"))],
-        pricing_rules=[_pricing_rule(item) for item in _as_list(data.get("报价一致性"))],
-    )
-
-
-def _required_rule(item: Any) -> RequiredClauseRule:
-    row = _as_dict(item)
-    return RequiredClauseRule(
-        rule_id=_text(row.get("rule_id")),
-        title=_text(row.get("title")),
-        category=_text(row.get("category"), default="content"),
-        severity=_normalize_severity(row.get("severity")),
-        requirement=_text(row.get("requirement")),
-        keywords=_split_semicolon_list(row.get("keywords")),
-        expected_response=_text(row.get("expected_response")),
-        check_mode=_text(row.get("check_mode"), default="keyword"),
-        suggestion=_text(row.get("suggestion")),
-    )
-
-
-def _risk_rule(item: Any) -> RiskStatementRule:
-    row = _as_dict(item)
-    return RiskStatementRule(
-        rule_id=_text(row.get("rule_id")),
-        title=_text(row.get("title")),
-        severity=_normalize_severity(row.get("severity")),
-        forbidden_patterns=_split_semicolon_list(row.get("forbidden_patterns")),
-        risk_reason=_text(row.get("risk_reason")),
-        suggestion=_text(row.get("suggestion")),
-    )
-
-
-def _standard_rule(item: Any) -> StandardStatementRule:
-    row = _as_dict(item)
-    return StandardStatementRule(
-        rule_id=_text(row.get("rule_id")),
-        title=_text(row.get("title")),
-        section_hint=_text(row.get("section_hint")),
-        standard_text=_text(row.get("standard_text")),
-        acceptable_variants=_split_semicolon_list(row.get("acceptable_variants")),
-        check_mode=_text(row.get("check_mode"), default="exact"),
-        severity=_normalize_severity(row.get("severity")),
-        suggestion=_text(row.get("suggestion")),
-    )
-
-
-def _pricing_rule(item: Any) -> PricingRule:
-    row = _as_dict(item)
-    return PricingRule(
-        rule_id=_text(row.get("rule_id")),
-        title=_text(row.get("title")),
-        field_names=_split_semicolon_list(row.get("field_names")),
-        check_mode=_text(row.get("check_mode"), default="presence"),
-        severity=_normalize_severity(row.get("severity")),
-        suggestion=_text(row.get("suggestion")),
-    )
-
-
-def _split_semicolon_list(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    text = str(value).replace("；", ";")
-    return [item.strip() for item in text.split(";") if item.strip()]
-
-
-def _normalize_severity(value: Any) -> str:
-    severity = _text(value, default="WARN").upper()
-    return severity if severity in {"ERROR", "WARN", "INFO"} else "WARN"
-
-
-def _parse_bool(value: Any, *, default: bool) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return value != 0
-    return str(value).strip().lower() not in {"false", "0", "no", "否", "关闭"}
-
-
-def _parse_int(value: Any, *, default: int) -> int:
-    if value is None:
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_dict(value: Any) -> Dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
-
-
-def _text(value: Any, *, default: str = "") -> str:
-    if value is None:
-        return default
-    text = str(value).strip()
-    return text if text else default
