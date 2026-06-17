@@ -124,10 +124,12 @@ def _run_audit(audit_id: str) -> None:
         result = audit_bid_document(
             bid_file=task["input_file"],
             requirements_file=task.get("requirements_file"),
+            standard_template_file=task.get("standard_template_file"),
             output_dir=str(task_output_dir),
             return_detail=task["options"]["return_detail"],
             generate_markdown=task["options"]["generate_markdown"],
             generate_docx_report=task["options"].get("generate_docx_report", False),
+            enable_statement_audit=task["options"].get("enable_statement_audit", True),
         )
         files = result.get("files", {})
         report = result.get("report", {})
@@ -296,9 +298,11 @@ def download_task_file(task_id: str, filename: str) -> FileResponse:
 def create_audit_task(
     file: UploadFile = File(...),
     requirements_file: Optional[UploadFile] = File(None),
+    standard_template_file: Optional[UploadFile] = File(None),
     return_detail: bool = Form(True),
     generate_markdown: bool = Form(True),
     generate_docx_report: bool = Form(False),
+    enable_statement_audit: bool = Form(True),
 ) -> Dict[str, Any]:
     """Upload a bid DOCX and start an async format audit task."""
     _ensure_dirs()
@@ -317,10 +321,21 @@ def create_audit_task(
         _save_upload(requirements_file, req_path_obj)
         requirements_path = str(req_path_obj)
 
+    standard_template_path = None
+    if standard_template_file is not None and standard_template_file.filename:
+        template_name = safe_filename(standard_template_file.filename)
+        template_path_obj = store.upload_path(
+            audit_id, f"standard_template_{template_name}", task_type="audit"
+        )
+        _assert_suffix(template_path_obj, {".xlsx"}, "标准审核模板仅支持 .xlsx")
+        _save_upload(standard_template_file, template_path_obj)
+        standard_template_path = str(template_path_obj)
+
     options = {
         "return_detail": return_detail,
         "generate_markdown": generate_markdown,
         "generate_docx_report": generate_docx_report,
+        "enable_statement_audit": enable_statement_audit,
     }
     task = {
         "task_id": audit_id,
@@ -332,6 +347,7 @@ def create_audit_task(
         "created_at": now_text(),
         "input_file": str(upload_path),
         "requirements_file": requirements_path,
+        "standard_template_file": standard_template_path,
         "original_filename": filename,
         "options": options,
         "status_url": f"/api/v1/audits/{audit_id}",

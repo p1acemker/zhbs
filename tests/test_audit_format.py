@@ -381,3 +381,78 @@ def test_audit_api_returns_docx_report_download(tmp_path: Path, monkeypatch) -> 
     assert result is not None
     assert "docx_report" in result["files"]
     assert any(item["label"] == "docx_report" for item in result["downloads"])
+
+
+def test_audit_api_accepts_standard_template_file(tmp_path: Path, monkeypatch) -> None:
+    api_server.store = TaskStore(base_dir=tmp_path / "store-template")
+    api_server._ensure_dirs()
+    docx = _simple_docx(tmp_path / "bid.docx")
+    template = tmp_path / "standard.xlsx"
+    template.write_bytes(b"xlsx")
+    captured = {}
+
+    def fake_audit_bid_document(**kwargs):
+        captured.update(kwargs)
+        output_dir = Path(kwargs["output_dir"])
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "audit.json"
+        report_path.write_text("{}", encoding="utf-8")
+        return {
+            "report": {
+                "passed": True,
+                "summary": {"statement_rules": 0},
+                "sections": [],
+                "findings": [],
+                "issues": [],
+                "notes": [],
+                "downloads": [],
+            },
+            "files": {"json": str(report_path)},
+        }
+
+    monkeypatch.setattr(api_server, "audit_bid_document", fake_audit_bid_document)
+    client = TestClient(api_server.app)
+
+    with docx.open("rb") as f, template.open("rb") as template_file:
+        response = client.post(
+            "/api/v1/audit",
+            files={
+                "file": ("bid.docx", f, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                "standard_template_file": ("standard.xlsx", template_file, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            },
+            data={"enable_statement_audit": "true"},
+        )
+
+    assert response.status_code == 200
+    audit_id = response.json()["audit_id"]
+    import time
+
+    for _ in range(40):
+        status = client.get(f"/api/v1/audits/{audit_id}").json()
+        if status["status"] == "succeeded":
+            break
+        time.sleep(0.1)
+
+    assert captured["standard_template_file"].endswith("standard_template_standard.xlsx")
+    assert captured["enable_statement_audit"] is True
+
+
+def test_audit_api_rejects_non_xlsx_standard_template_file(tmp_path: Path) -> None:
+    api_server.store = TaskStore(base_dir=tmp_path / "store-bad-template")
+    api_server._ensure_dirs()
+    docx = _simple_docx(tmp_path / "bid.docx")
+    template = tmp_path / "standard.csv"
+    template.write_text("bad", encoding="utf-8")
+    client = TestClient(api_server.app)
+
+    with docx.open("rb") as f, template.open("rb") as template_file:
+        response = client.post(
+            "/api/v1/audit",
+            files={
+                "file": ("bid.docx", f, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                "standard_template_file": ("standard.csv", template_file, "text/csv"),
+            },
+        )
+
+    assert response.status_code == 400
+    assert ".xlsx" in response.json()["detail"]
