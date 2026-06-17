@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook
 
 from zhbs.audit.template import (
     AuditTemplate,
@@ -150,3 +151,44 @@ def test_load_yaml_audit_template_rejects_falsey_non_mapping_roots(
 
     with pytest.raises(ValueError, match="mapping"):
         load_audit_template(str(template_path))
+
+
+def test_load_xlsx_audit_template_reads_rule_sheets(tmp_path: Path) -> None:
+    workbook = Workbook()
+    info = workbook.active
+    info.title = "基础信息"
+    info.append(["字段", "值"])
+    info.append(["template_name", "Excel审核模板"])
+    info.append(["version", "2.0"])
+    info.append(["llm_enabled", "false"])
+    info.append(["max_evidence_per_rule", "1"])
+
+    required = workbook.create_sheet("必查条款")
+    required.append(["rule_id", "title", "category", "severity", "requirement", "keywords", "expected_response", "check_mode", "suggestion"])
+    required.append(["REQ_DELIVERY", "交货期响应", "responsiveness", "ERROR", "必须响应交货期", "交货期；供货期", "明确响应", "keyword", "补充交货期响应。"])
+
+    risk = workbook.create_sheet("风险语句")
+    risk.append(["rule_id", "title", "severity", "forbidden_patterns", "risk_reason", "suggestion"])
+    risk.append(["RISK_MAYBE", "模糊承诺", "WARN", "尽量；视情况", "表达含糊", "改为明确承诺。"])
+
+    standard = workbook.create_sheet("标准语句")
+    standard.append(["rule_id", "title", "section_hint", "standard_text", "acceptable_variants", "check_mode", "severity", "suggestion"])
+    standard.append(["STD_QUALITY", "质量承诺", "质量保证", "我方承诺产品质量满足招标文件要求。", "质量满足招标要求", "exact", "ERROR", "补充质量承诺。"])
+
+    pricing = workbook.create_sheet("报价一致性")
+    pricing.append(["rule_id", "title", "field_names", "check_mode", "severity", "suggestion"])
+    pricing.append(["PRICE_TOTAL", "报价总价", "投标总价；报价合计", "presence", "WARN", "核对报价字段。"])
+
+    template_path = tmp_path / "standard.xlsx"
+    workbook.save(template_path)
+
+    template = load_audit_template(str(template_path))
+
+    assert template.name == "Excel审核模板"
+    assert template.version == "2.0"
+    assert template.llm_enabled is False
+    assert template.max_evidence_per_rule == 1
+    assert template.required_rules[0].rule_id == "REQ_DELIVERY"
+    assert template.risk_rules[0].forbidden_patterns == ["尽量", "视情况"]
+    assert template.standard_rules[0].standard_text == "我方承诺产品质量满足招标文件要求。"
+    assert template.pricing_rules[0].field_names == ["投标总价", "报价合计"]

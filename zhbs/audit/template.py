@@ -99,7 +99,7 @@ def load_audit_template(path: str) -> AuditTemplate:
     if suffix in {".yaml", ".yml"}:
         return _load_yaml_template(template_path)
     if suffix == ".xlsx":
-        raise NotImplementedError("XLSX template loading is added in Task 2")
+        return _load_xlsx_template(template_path)
     raise ValueError("标准审核模板仅支持 .xlsx、.yaml 或 .yml")
 
 
@@ -125,6 +125,51 @@ def _load_yaml_template(path: Path) -> AuditTemplate:
         standard_rules=[_standard_rule(item) for item in _as_list(data.get("标准语句"))],
         pricing_rules=[_pricing_rule(item) for item in _as_list(data.get("报价一致性"))],
     )
+
+
+def _load_xlsx_template(path: Path) -> AuditTemplate:
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise RuntimeError("需要安装 openpyxl 才能读取标准审核模板") from exc
+
+    workbook = load_workbook(path, data_only=True)
+    info = _read_info_sheet(workbook["基础信息"]) if "基础信息" in workbook.sheetnames else {}
+    return AuditTemplate(
+        source_path=str(path),
+        name=_text(info.get("template_name")),
+        version=_text(info.get("version")),
+        description=_text(info.get("description")),
+        llm_enabled=_parse_bool(info.get("llm_enabled"), default=True),
+        max_evidence_per_rule=_parse_int(info.get("max_evidence_per_rule"), default=3),
+        required_rules=[_required_rule(item) for item in _read_rule_sheet(workbook, "必查条款")],
+        risk_rules=[_risk_rule(item) for item in _read_rule_sheet(workbook, "风险语句")],
+        standard_rules=[_standard_rule(item) for item in _read_rule_sheet(workbook, "标准语句")],
+        pricing_rules=[_pricing_rule(item) for item in _read_rule_sheet(workbook, "报价一致性")],
+    )
+
+
+def _read_info_sheet(sheet: Any) -> Dict[str, Any]:
+    info: Dict[str, Any] = {}
+    for key, value in sheet.iter_rows(min_row=2, max_col=2, values_only=True):
+        key_text = _text(key)
+        if key_text:
+            info[key_text] = value
+    return info
+
+
+def _read_rule_sheet(workbook: Any, sheet_name: str) -> List[Dict[str, Any]]:
+    if sheet_name not in workbook.sheetnames:
+        return []
+
+    rows = workbook[sheet_name].iter_rows(values_only=True)
+    headers = [_text(header) for header in next(rows, ())]
+    items: List[Dict[str, Any]] = []
+    for values in rows:
+        item = {header: value for header, value in zip(headers, values) if header}
+        if _text(item.get("rule_id")):
+            items.append(item)
+    return items
 
 
 def _required_rule(item: Any) -> RequiredClauseRule:
