@@ -72,6 +72,8 @@ def write_audit_markdown(report: AuditReport, path: str) -> str:
         f"- 错误：{report.summary.get('errors', 0)}",
         f"- 警告：{report.summary.get('warnings', 0)}",
         f"- 格式问题：{report.summary.get('format_issues', 0)}",
+        f"- 内容/语句问题：{report.summary.get('content_issues', 0)}",
+        f"- 语句审核规则：{report.summary.get('statement_rules', 0)}",
         "",
     ]
     if report.notes:
@@ -105,6 +107,16 @@ def write_audit_markdown(report: AuditReport, path: str) -> str:
 def _clip(value: Any, limit: int = 120) -> str:
     text = re.sub(r"\s+", " ", str(value or "")).strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _issue_audit_item(issue: Dict[str, Any]) -> str:
+    evidence = issue.get("evidence")
+    title = evidence.get("rule_title") if isinstance(evidence, dict) else ""
+    title = title or issue.get("heading") or ""
+    code = str(issue.get("code", "") or "")
+    if title and code:
+        return f"{code} {title}"
+    return str(title or code)
 
 
 def _set_run_font(run: Any, *, size: int = 9, bold: bool = False, color: Optional[str] = None) -> None:
@@ -220,6 +232,9 @@ def write_audit_docx(report: AuditReport, path: str) -> str:
             ["错误", report.summary.get("errors", 0)],
             ["警告", report.summary.get("warnings", 0)],
             ["格式问题总数", report.summary.get("format_issues", len(issues))],
+            ["内容/语句问题", report.summary.get("content_issues", 0)],
+            ["语句审核规则", report.summary.get("statement_rules", 0)],
+            ["报价问题", report.summary.get("pricing_issues", 0)],
             ["标题", report.summary.get("headings", 0)],
             ["表格", report.summary.get("tables", 0)],
             ["图片", report.summary.get("images", 0)],
@@ -231,6 +246,36 @@ def write_audit_docx(report: AuditReport, path: str) -> str:
     run = heading.add_run("问题类型分布")
     _set_run_font(run, size=13, bold=True, color="1F4E79")
     _add_table(doc, ["问题代码", "数量", "建议"], [[code, count, issue_suggestion({"code": code})] for code, count in counts.most_common()])
+
+    heading = doc.add_paragraph()
+    run = heading.add_run("内容审核问题")
+    _set_run_font(run, size=13, bold=True, color="1F4E79")
+    content_issues = [issue for issue in issues if issue.get("category") != "format"]
+    if content_issues:
+        audit_items = [_issue_audit_item(issue) for issue in content_issues]
+        summary_text = "；".join(item for item in audit_items if item)
+        if summary_text:
+            paragraph = doc.add_paragraph()
+            run = paragraph.add_run(summary_text)
+            _set_run_font(run, size=9)
+        rows = []
+        for idx, issue in enumerate(content_issues, start=1):
+            rows.append(
+                [
+                    idx,
+                    issue.get("category", ""),
+                    issue.get("severity", ""),
+                    _issue_audit_item(issue),
+                    _clip(issue.get("location"), 70),
+                    _clip(issue.get("message"), 90),
+                    _clip(issue.get("suggestion") or issue_suggestion(issue), 140),
+                ]
+            )
+        _add_table(doc, ["序号", "分类", "级别", "审核项", "位置", "问题", "建议"], rows)
+    else:
+        paragraph = doc.add_paragraph()
+        run = paragraph.add_run("未发现内容审核问题。")
+        _set_run_font(run, size=9)
 
     heading = doc.add_paragraph()
     run = heading.add_run("完整问题清单")

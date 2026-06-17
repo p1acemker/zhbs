@@ -156,6 +156,73 @@ def test_audit_bid_document_can_generate_docx_report(tmp_path: Path, monkeypatch
     assert "summary" in result["report"]
 
 
+def test_audit_docx_report_includes_content_issue_summary(tmp_path: Path, monkeypatch) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+    _patch_document_reader(monkeypatch, docx)
+    template = tmp_path / "standard.yaml"
+    template.write_text(
+        """
+基础信息:
+  template_name: 测试模板
+  llm_enabled: false
+必查条款:
+  - rule_id: REQ_DELIVERY
+    title: 交货期响应
+    category: responsiveness
+    severity: ERROR
+    requirement: 必须响应交货期
+    keywords: 交货期
+    expected_response: 明确响应交货期
+    check_mode: keyword
+    suggestion: 补充交货期响应。
+""",
+        encoding="utf-8",
+    )
+
+    def fake_audit_statements(document, template, *, enable_llm=True, llm_judge=None):
+        return (
+            [
+                AuditFinding(
+                    check_id="REQ_DELIVERY",
+                    category="responsiveness",
+                    severity="ERROR",
+                    location={
+                        "page_or_section": "1",
+                        "heading": "测试章节",
+                        "rule_title": "交货期响应",
+                    },
+                    expected="明确响应交货期",
+                    suggestion="补充交货期响应。",
+                    message="未找到交货期响应：明确响应交货期",
+                )
+            ],
+            {
+                "statement_rules": 1,
+                "statement_passed": 0,
+                "content_issues": 1,
+                "pricing_rules": 0,
+                "pricing_issues": 0,
+            },
+            [],
+        )
+
+    monkeypatch.setattr("zhbs.audit.orchestrator.audit_statements", fake_audit_statements)
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+        standard_template_file=str(template),
+        generate_docx_report=True,
+    )
+
+    from docx import Document
+
+    report_path = result["files"]["docx_report"]
+    report_text = "\n".join(paragraph.text for paragraph in Document(report_path).paragraphs)
+    assert "内容审核问题" in report_text
+    assert "交货期响应" in report_text
+
+
 def test_audit_bid_document_runs_statement_audit_with_standard_template(tmp_path: Path, monkeypatch) -> None:
     docx = _simple_docx(tmp_path / "bid.docx")
     _patch_document_reader(monkeypatch, docx)
