@@ -96,14 +96,22 @@ def audit_statements(
     llm_judge: Any = None,
 ) -> Tuple[List[AuditFinding], Dict[str, int], List[str]]:
     """Run deterministic statement and pricing checks from an audit template."""
-    del enable_llm, llm_judge
-
     finder = EvidenceFinder(document)
     findings: List[AuditFinding] = []
+    notes: List[str] = []
     statement_passed = 0
     pricing_issues = 0
 
     for rule in template.required_rules:
+        if _needs_semantic(rule.check_mode, enable_llm, template, llm_judge):
+            evidence = finder.find_by_keywords(rule.keywords, limit=template.max_evidence_per_rule)
+            finding = _judge_semantic_rule(rule, evidence, llm_judge, rule.category or "content", notes)
+            if finding is None:
+                statement_passed += 1
+            else:
+                findings.append(finding)
+            continue
+
         if finder.find_by_keywords(rule.keywords, limit=1):
             statement_passed += 1
             continue
@@ -117,6 +125,20 @@ def audit_statements(
         findings.append(_risk_statement_finding(rule, matches[0]))
 
     for rule in template.standard_rules:
+        if _needs_semantic(rule.check_mode, enable_llm, template, llm_judge):
+            evidence = []
+            if rule.section_hint:
+                evidence = finder.find_by_section_hint(rule.section_hint, limit=template.max_evidence_per_rule)
+            if not evidence:
+                phrases = [rule.standard_text, *rule.acceptable_variants]
+                evidence = finder.find_by_keywords(phrases, limit=template.max_evidence_per_rule)
+            finding = _judge_semantic_rule(rule, evidence, llm_judge, "statement", notes)
+            if finding is None:
+                statement_passed += 1
+            else:
+                findings.append(finding)
+            continue
+
         if _standard_statement_found(finder, rule):
             statement_passed += 1
             continue
@@ -136,7 +158,60 @@ def audit_statements(
         "pricing_rules": len(template.pricing_rules),
         "pricing_issues": pricing_issues,
     }
-    return findings, summary, []
+    return findings, summary, notes
+
+
+def _needs_semantic(check_mode: str, enable_llm: bool, template: AuditTemplate, llm_judge: Any) -> bool:
+    return "semantic" in check_mode and enable_llm and template.llm_enabled and llm_judge is not None
+
+
+def _judge_semantic_rule(
+    rule: RequiredClauseRule | StandardStatementRule,
+    evidence: List[Dict[str, Any]],
+    llm_judge: Any,
+    category: str,
+    notes: List[str],
+) -> AuditFinding | None:
+    expected = getattr(rule, "expected_response", "") or getattr(rule, "standard_text", "")
+    location = evidence[0] if evidence else {}
+    suggestion = getattr(rule, "suggestion", "")
+
+    try:
+        decision = llm_judge.judge(rule, evidence)
+    except Exception as exc:
+        notes.append(f"语义审核失败：{rule.rule_id} {exc}")
+        return AuditFinding(
+            check_id="STATEMENT_LLM_FAILED",
+            category=category,
+            severity="WARN",
+            location=location,
+            expected=expected,
+            actual="大模型语义判断失败",
+            suggestion=suggestion,
+            confidence=0.0,
+            message=str(exc),
+        )
+
+    if decision.get("passed") is True:
+        return None
+
+    evidence_text = str(decision.get("evidence_text") or location.get("text", ""))
+    try:
+        confidence = float(decision.get("confidence", 0.7))
+    except (TypeError, ValueError):
+        confidence = 0.7
+
+    return AuditFinding(
+        check_id=rule.rule_id,
+        category=category,
+        severity=str(decision.get("severity") or getattr(rule, "severity", "WARN")),
+        location=location,
+        expected=expected,
+        actual=evidence_text,
+        suggestion=str(decision.get("suggestion") or suggestion),
+        confidence=confidence,
+        message=str(decision.get("reason") or f"语义审核未通过：{getattr(rule, 'title', '') or rule.rule_id}"),
+    )
 
 
 def _required_clause_finding(rule: RequiredClauseRule) -> AuditFinding:

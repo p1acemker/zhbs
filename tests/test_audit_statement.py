@@ -215,3 +215,76 @@ def test_audit_statements_reports_missing_pricing_field() -> None:
     assert summary["pricing_rules"] == 1
     assert findings[0].check_id == "PRICE_TAX"
     assert findings[0].category == "pricing"
+
+
+class FakeJudge:
+    def judge(self, rule, evidence):
+        return {
+            "passed": False,
+            "severity": "ERROR",
+            "reason": "交货期承诺弱化，没有明确承诺满足招标文件要求。",
+            "evidence_text": evidence[0]["text"] if evidence else "",
+            "suggestion": "改为明确承诺满足招标文件交货期要求。",
+            "confidence": 0.82,
+        }
+
+
+class FailingJudge:
+    def judge(self, rule, evidence):
+        raise RuntimeError("llm unavailable")
+
+
+def test_audit_statements_uses_llm_for_semantic_required_rule() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="明确承诺提交投标保证金",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=FakeJudge())
+
+    assert notes == []
+    assert summary["statement_rules"] == 1
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "REQ_BOND"
+    assert findings[0].confidence == 0.82
+    assert "弱化" in findings[0].message
+
+
+def test_audit_statements_downgrades_llm_failure_to_warning() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="明确承诺提交投标保证金",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=FailingJudge())
+
+    assert summary["statement_rules"] == 1
+    assert findings[0].check_id == "STATEMENT_LLM_FAILED"
+    assert findings[0].severity == "WARN"
+    assert "llm unavailable" in notes[0]
