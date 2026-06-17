@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from zhbs.audit.statement import EvidenceFinder
+from zhbs.audit.statement import EvidenceFinder, audit_statements
+from zhbs.audit.template import AuditTemplate, PricingRule, RequiredClauseRule, RiskStatementRule, StandardStatementRule
 from zhbs.document.models import Block, DocumentIR
 
 
@@ -111,3 +112,106 @@ def test_evidence_finder_returns_empty_for_zero_limit() -> None:
     assert finder.find_by_keywords(["投标保证金"], limit=0) == []
     assert finder.find_by_section_hint("质量保证", limit=0) == []
     assert finder.find_by_patterns(["尽量"], limit=0) == []
+
+
+def test_audit_statements_reports_missing_required_clause() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_DELIVERY",
+                title="交货期响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须响应交货期",
+                keywords=["交货期", "供货期"],
+                expected_response="明确响应交货期",
+                check_mode="keyword",
+                suggestion="补充交货期响应。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=False)
+
+    assert notes == []
+    assert summary["statement_rules"] == 1
+    assert summary["statement_passed"] == 0
+    assert len(findings) == 1
+    issue = findings[0].to_issue()
+    assert issue["code"] == "REQ_DELIVERY"
+    assert issue["category"] == "responsiveness"
+    assert issue["severity"] == "ERROR"
+    assert "未找到" in issue["message"]
+
+
+def test_audit_statements_reports_risk_statement_match() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        risk_rules=[
+            RiskStatementRule(
+                rule_id="RISK_WEAK",
+                title="弱承诺",
+                severity="WARN",
+                forbidden_patterns=["尽量", "视情况"],
+                risk_reason="承诺不明确",
+                suggestion="改为明确承诺。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=False)
+
+    assert notes == []
+    assert summary["statement_rules"] == 1
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "RISK_WEAK"
+    assert findings[0].location["matched"] == "尽量"
+
+
+def test_audit_statements_treats_standard_variant_as_passed() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        standard_rules=[
+            StandardStatementRule(
+                rule_id="STD_BOND",
+                title="保证金承诺",
+                section_hint="商务响应",
+                standard_text="我方承诺按招标文件要求提交投标保证金。",
+                acceptable_variants=["按招标文件要求提交投标保证金"],
+                check_mode="exact",
+                severity="ERROR",
+                suggestion="补充保证金承诺。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=False)
+
+    assert findings == []
+    assert notes == []
+    assert summary["statement_rules"] == 1
+    assert summary["statement_passed"] == 1
+
+
+def test_audit_statements_reports_missing_pricing_field() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        pricing_rules=[
+            PricingRule(
+                rule_id="PRICE_TAX",
+                title="税率字段",
+                field_names=["税率"],
+                check_mode="presence",
+                severity="WARN",
+                suggestion="补充税率字段。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=False)
+
+    assert notes == []
+    assert summary["pricing_rules"] == 1
+    assert findings[0].check_id == "PRICE_TAX"
+    assert findings[0].category == "pricing"

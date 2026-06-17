@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
+from zhbs.audit.models import AuditFinding
+from zhbs.audit.template import AuditTemplate, PricingRule, RequiredClauseRule, RiskStatementRule, StandardStatementRule
 from zhbs.document.models import Block, DocumentIR
 
 
@@ -84,3 +86,127 @@ def _clip_text(text: str, matched: str = "") -> str:
         return f"{prefix}{compacted[start:end]}{suffix}"
 
     return f"{compacted[:497]}..."
+
+
+def audit_statements(
+    document: DocumentIR,
+    template: AuditTemplate,
+    *,
+    enable_llm: bool = True,
+    llm_judge: Any = None,
+) -> Tuple[List[AuditFinding], Dict[str, int], List[str]]:
+    """Run deterministic statement and pricing checks from an audit template."""
+    del enable_llm, llm_judge
+
+    finder = EvidenceFinder(document)
+    findings: List[AuditFinding] = []
+    statement_passed = 0
+    pricing_issues = 0
+
+    for rule in template.required_rules:
+        if finder.find_by_keywords(rule.keywords, limit=1):
+            statement_passed += 1
+            continue
+        findings.append(_required_clause_finding(rule))
+
+    for rule in template.risk_rules:
+        matches = finder.find_by_patterns(rule.forbidden_patterns, limit=1)
+        if not matches:
+            statement_passed += 1
+            continue
+        findings.append(_risk_statement_finding(rule, matches[0]))
+
+    for rule in template.standard_rules:
+        if _standard_statement_found(finder, rule):
+            statement_passed += 1
+            continue
+        findings.append(_standard_statement_finding(rule))
+
+    for rule in template.pricing_rules:
+        if finder.find_by_keywords(rule.field_names, limit=1):
+            continue
+        pricing_issues += 1
+        findings.append(_pricing_finding(rule))
+
+    statement_rules = len(template.required_rules) + len(template.risk_rules) + len(template.standard_rules)
+    summary = {
+        "statement_rules": statement_rules,
+        "statement_passed": statement_passed,
+        "content_issues": len(findings) - pricing_issues,
+        "pricing_rules": len(template.pricing_rules),
+        "pricing_issues": pricing_issues,
+    }
+    return findings, summary, []
+
+
+def _required_clause_finding(rule: RequiredClauseRule) -> AuditFinding:
+    expected = rule.expected_response or rule.requirement
+    return AuditFinding(
+        check_id=rule.rule_id,
+        category=rule.category or "content",
+        severity=rule.severity,
+        location={},
+        expected=expected,
+        actual="未找到匹配语句",
+        suggestion=rule.suggestion,
+        confidence=1.0,
+        message=f"未找到{rule.title or rule.rule_id}：{expected}",
+    )
+
+
+def _risk_statement_finding(rule: RiskStatementRule, location: Dict[str, Any]) -> AuditFinding:
+    matched = str(location.get("matched", ""))
+    return AuditFinding(
+        check_id=rule.rule_id,
+        category="statement",
+        severity=rule.severity,
+        location=location,
+        expected="避免使用风险或弱承诺表述",
+        actual=matched,
+        suggestion=rule.suggestion,
+        confidence=1.0,
+        message=rule.risk_reason or f"发现风险表述：{matched}",
+    )
+
+
+def _standard_statement_found(finder: EvidenceFinder, rule: StandardStatementRule) -> bool:
+    phrases = [rule.standard_text, *rule.acceptable_variants]
+    phrases = [phrase for phrase in phrases if phrase]
+    if not phrases:
+        return True
+
+    if rule.section_hint:
+        for candidate in finder.find_by_section_hint(rule.section_hint, limit=3):
+            text = str(candidate.get("text", ""))
+            if any(phrase in text for phrase in phrases):
+                return True
+
+    return bool(finder.find_by_keywords(phrases, limit=1))
+
+
+def _standard_statement_finding(rule: StandardStatementRule) -> AuditFinding:
+    return AuditFinding(
+        check_id=rule.rule_id,
+        category="statement",
+        severity=rule.severity,
+        location={},
+        expected=rule.standard_text,
+        actual="未找到匹配语句",
+        suggestion=rule.suggestion,
+        confidence=1.0,
+        message=f"未找到标准语句：{rule.title or rule.rule_id}",
+    )
+
+
+def _pricing_finding(rule: PricingRule) -> AuditFinding:
+    return AuditFinding(
+        check_id=rule.rule_id,
+        category="pricing",
+        severity=rule.severity,
+        location={},
+        expected="、".join(rule.field_names),
+        actual="未找到匹配字段",
+        suggestion=rule.suggestion,
+        confidence=1.0,
+        message=f"未找到报价字段：{rule.title or rule.rule_id}",
+    )
