@@ -110,6 +110,14 @@ paths:
                   type: string
                   format: binary
                   description: 可选格式规则文件
+                standard_template_file:
+                  type: string
+                  format: binary
+                  description: 可选，Excel 标准审核模板；不上传时使用公司默认模板
+                enable_statement_audit:
+                  type: boolean
+                  default: true
+                  description: 是否启用语句级/内容审核
                 return_detail:
                   type: boolean
                   default: true
