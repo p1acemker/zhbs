@@ -24,6 +24,17 @@ ISSUE_SUGGESTIONS = {
 }
 
 
+CONTENT_ISSUE_CATEGORIES = {
+    "statement",
+    "content",
+    "compliance",
+    "responsiveness",
+    "qualification",
+    "commercial",
+    "technical",
+}
+
+
 def issue_suggestion(issue: Dict[str, Any]) -> str:
     code = issue.get("code", "")
     expected = str(issue.get("expected", "") or "")
@@ -117,6 +128,10 @@ def _issue_audit_item(issue: Dict[str, Any]) -> str:
     if title and code:
         return f"{code} {title}"
     return str(title or code)
+
+
+def _is_content_issue(issue: Dict[str, Any]) -> bool:
+    return str(issue.get("category", "")).lower() in CONTENT_ISSUE_CATEGORIES
 
 
 def _set_run_font(run: Any, *, size: int = 9, bold: bool = False, color: Optional[str] = None) -> None:
@@ -250,7 +265,7 @@ def write_audit_docx(report: AuditReport, path: str) -> str:
     heading = doc.add_paragraph()
     run = heading.add_run("内容审核问题")
     _set_run_font(run, size=13, bold=True, color="1F4E79")
-    content_issues = [issue for issue in issues if issue.get("category") != "format"]
+    content_issues = [issue for issue in issues if _is_content_issue(issue)]
     if content_issues:
         audit_items = [_issue_audit_item(issue) for issue in content_issues]
         summary_text = "；".join(item for item in audit_items if item)

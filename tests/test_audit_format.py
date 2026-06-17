@@ -37,6 +37,18 @@ def _issue_codes(result: dict) -> Set[str]:
     return {issue.get("code") for issue in result.get("issues", [])}
 
 
+def _table_rows(table) -> list[list[str]]:
+    return [[cell.text for cell in row.cells] for row in table.rows]
+
+
+def _find_table_with_headers(document: Document, headers: list[str]):
+    for table in document.tables:
+        rows = _table_rows(table)
+        if rows and rows[0] == headers:
+            return table
+    raise AssertionError(f"table with headers not found: {headers}")
+
+
 def _set_outline_level(paragraph, level: int) -> None:
     ppr = paragraph._p.get_or_add_pPr()
     outline = OxmlElement("w:outlineLvl")
@@ -194,14 +206,26 @@ def test_audit_docx_report_includes_content_issue_summary(tmp_path: Path, monkey
                     expected="明确响应交货期",
                     suggestion="补充交货期响应。",
                     message="未找到交货期响应：明确响应交货期",
-                )
+                ),
+                AuditFinding(
+                    check_id="PRICE_TOTAL",
+                    category="pricing",
+                    severity="ERROR",
+                    location={
+                        "page_or_section": "报价表",
+                        "rule_title": "投标报价",
+                    },
+                    expected="提供总报价",
+                    suggestion="补充报价。",
+                    message="未找到报价字段：投标报价",
+                ),
             ],
             {
-                "statement_rules": 1,
+                "statement_rules": 2,
                 "statement_passed": 0,
                 "content_issues": 1,
-                "pricing_rules": 0,
-                "pricing_issues": 0,
+                "pricing_rules": 1,
+                "pricing_issues": 1,
             },
             [],
         )
@@ -218,9 +242,20 @@ def test_audit_docx_report_includes_content_issue_summary(tmp_path: Path, monkey
     from docx import Document
 
     report_path = result["files"]["docx_report"]
-    report_text = "\n".join(paragraph.text for paragraph in Document(report_path).paragraphs)
+    document = Document(report_path)
+    report_text = "\n".join(paragraph.text for paragraph in document.paragraphs)
     assert "内容审核问题" in report_text
     assert "交货期响应" in report_text
+
+    content_table = _find_table_with_headers(document, ["序号", "分类", "级别", "审核项", "位置", "问题", "建议"])
+    content_rows = _table_rows(content_table)
+    content_text = "\n".join("\t".join(row) for row in content_rows)
+    assert "REQ_DELIVERY 交货期响应" in content_text
+    assert "responsiveness" in content_text
+    assert "补充交货期响应。" in content_text
+    assert "PRICE_TOTAL" not in content_text
+    assert "投标报价" not in content_text
+    assert "补充报价。" not in content_text
 
 
 def test_audit_bid_document_runs_statement_audit_with_standard_template(tmp_path: Path, monkeypatch) -> None:
