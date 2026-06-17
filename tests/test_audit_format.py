@@ -131,6 +131,69 @@ def test_audit_bid_document_can_generate_docx_report(tmp_path: Path) -> None:
     assert "summary" in result["report"]
 
 
+def test_audit_bid_document_runs_statement_audit_with_standard_template(tmp_path: Path, monkeypatch) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+    template = tmp_path / "standard.yaml"
+    template.write_text(
+        """
+基础信息:
+  template_name: 测试模板
+  llm_enabled: false
+必查条款:
+  - rule_id: REQ_DELIVERY
+    title: 交货期响应
+    category: responsiveness
+    severity: ERROR
+    requirement: 必须响应交货期
+    keywords: 交货期
+    expected_response: 明确响应交货期
+    check_mode: keyword
+    suggestion: 补充交货期响应。
+""",
+        encoding="utf-8",
+    )
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+        standard_template_file=str(template),
+        enable_statement_audit=True,
+    )
+
+    report = result["report"]
+    assert "content_issues" in report["summary"]
+    assert report["summary"]["statement_rules"] == 1
+    assert any(issue["code"] == "REQ_DELIVERY" for issue in report["issues"])
+    assert any(issue["category"] == "responsiveness" for issue in report["issues"])
+
+
+def test_audit_bid_document_skips_statement_audit_when_disabled(tmp_path: Path) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+    template = tmp_path / "standard.yaml"
+    template.write_text(
+        """
+基础信息:
+  template_name: 测试模板
+必查条款:
+  - rule_id: REQ_DELIVERY
+    title: 交货期响应
+    keywords: 交货期
+""",
+        encoding="utf-8",
+    )
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+        standard_template_file=str(template),
+        enable_statement_audit=False,
+    )
+
+    report = result["report"]
+    assert report["summary"]["statement_rules"] == 0
+    assert not any(issue["code"] == "REQ_DELIVERY" for issue in report["issues"])
+
+
 def test_audit_api_returns_docx_report_download(tmp_path: Path) -> None:
     api_server.store = TaskStore(base_dir=tmp_path / "store")
     api_server._ensure_dirs()
