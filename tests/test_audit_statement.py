@@ -234,6 +234,23 @@ class FailingJudge:
         raise RuntimeError("llm unavailable")
 
 
+class PassingJudge:
+    def __init__(self):
+        self.calls = []
+
+    def judge(self, rule, evidence):
+        self.calls.append((rule.rule_id, evidence))
+        return {"passed": True}
+
+
+class MalformedJudge:
+    def __init__(self, decision):
+        self.decision = decision
+
+    def judge(self, rule, evidence):
+        return self.decision
+
+
 def test_audit_statements_uses_llm_for_semantic_required_rule() -> None:
     template = AuditTemplate(
         source_path="template.yaml",
@@ -288,3 +305,139 @@ def test_audit_statements_downgrades_llm_failure_to_warning() -> None:
     assert findings[0].check_id == "STATEMENT_LLM_FAILED"
     assert findings[0].severity == "WARN"
     assert "llm unavailable" in notes[0]
+
+
+def test_audit_statements_required_semantic_rule_reports_missing_keywords_before_llm() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_DELIVERY",
+                title="交货期响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应交货期",
+                keywords=["交货期"],
+                expected_response="明确承诺满足招标文件交货期要求",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+    judge = PassingJudge()
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=judge)
+
+    assert notes == []
+    assert judge.calls == []
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "REQ_DELIVERY"
+    assert findings[0].severity == "ERROR"
+    assert "未找到" in findings[0].message
+
+
+def test_audit_statements_downgrades_malformed_llm_response_to_warning() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="明确承诺提交投标保证金",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+
+    for decision in (None, "not a decision"):
+        findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=MalformedJudge(decision))
+
+        assert summary["statement_passed"] == 0
+        assert findings[0].check_id == "STATEMENT_LLM_FAILED"
+        assert findings[0].severity == "WARN"
+        assert "REQ_BOND" in findings[0].message
+        assert "语义审核失败" in notes[0]
+
+
+def test_audit_statements_semantic_passed_decision_counts_as_passed() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="明确承诺提交投标保证金",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=PassingJudge())
+
+    assert findings == []
+    assert notes == []
+    assert summary["statement_rules"] == 1
+    assert summary["statement_passed"] == 1
+
+
+def test_audit_statements_does_not_call_llm_for_risk_or_pricing_rules() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="明确承诺提交投标保证金",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+        risk_rules=[
+            RiskStatementRule(
+                rule_id="RISK_WEAK",
+                title="弱承诺",
+                severity="WARN",
+                forbidden_patterns=["尽量"],
+                risk_reason="承诺不明确",
+                suggestion="改为明确承诺。",
+            )
+        ],
+        pricing_rules=[
+            PricingRule(
+                rule_id="PRICE_TAX",
+                title="税率字段",
+                field_names=["税率"],
+                check_mode="presence",
+                severity="WARN",
+                suggestion="补充税率字段。",
+            )
+        ],
+    )
+    judge = PassingJudge()
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=judge)
+
+    assert notes == []
+    assert [rule_id for rule_id, _ in judge.calls] == ["REQ_BOND"]
+    assert [finding.check_id for finding in findings] == ["RISK_WEAK", "PRICE_TAX"]
+    assert summary["statement_rules"] == 2
+    assert summary["statement_passed"] == 1
+    assert summary["pricing_issues"] == 1

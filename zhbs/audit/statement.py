@@ -105,6 +105,9 @@ def audit_statements(
     for rule in template.required_rules:
         if _needs_semantic(rule.check_mode, enable_llm, template, llm_judge):
             evidence = finder.find_by_keywords(rule.keywords, limit=template.max_evidence_per_rule)
+            if rule.keywords and not evidence:
+                findings.append(_required_clause_finding(rule))
+                continue
             finding = _judge_semantic_rule(rule, evidence, llm_judge, rule.category or "content", notes)
             if finding is None:
                 statement_passed += 1
@@ -173,13 +176,38 @@ def _judge_semantic_rule(
     notes: List[str],
 ) -> AuditFinding | None:
     expected = getattr(rule, "expected_response", "") or getattr(rule, "standard_text", "")
-    location = evidence[0] if evidence else {}
+    location = dict(evidence[0]) if evidence else {}
+    location["rule_id"] = rule.rule_id
+    location["rule_title"] = getattr(rule, "title", "")
     suggestion = getattr(rule, "suggestion", "")
 
     try:
         decision = llm_judge.judge(rule, evidence)
+        if not isinstance(decision, dict):
+            raise ValueError(f"语义判断返回格式无效：{type(decision).__name__}")
+
+        if decision.get("passed") is True:
+            return None
+
+        evidence_text = str(decision.get("evidence_text") or location.get("text", ""))
+        try:
+            confidence = float(decision.get("confidence", 0.7))
+        except (TypeError, ValueError):
+            confidence = 0.7
+
+        return AuditFinding(
+            check_id=rule.rule_id,
+            category=category,
+            severity=str(decision.get("severity") or getattr(rule, "severity", "WARN")),
+            location=location,
+            expected=expected,
+            actual=evidence_text,
+            suggestion=str(decision.get("suggestion") or suggestion),
+            confidence=confidence,
+            message=str(decision.get("reason") or f"语义审核未通过：{getattr(rule, 'title', '') or rule.rule_id}"),
+        )
     except Exception as exc:
-        notes.append(f"语义审核失败：{rule.rule_id} {exc}")
+        notes.append(f"语义审核失败：{rule.rule_id} {getattr(rule, 'title', '')} {exc}")
         return AuditFinding(
             check_id="STATEMENT_LLM_FAILED",
             category=category,
@@ -189,29 +217,8 @@ def _judge_semantic_rule(
             actual="大模型语义判断失败",
             suggestion=suggestion,
             confidence=0.0,
-            message=str(exc),
+            message=f"语义审核失败：{rule.rule_id} {getattr(rule, 'title', '')} {exc}",
         )
-
-    if decision.get("passed") is True:
-        return None
-
-    evidence_text = str(decision.get("evidence_text") or location.get("text", ""))
-    try:
-        confidence = float(decision.get("confidence", 0.7))
-    except (TypeError, ValueError):
-        confidence = 0.7
-
-    return AuditFinding(
-        check_id=rule.rule_id,
-        category=category,
-        severity=str(decision.get("severity") or getattr(rule, "severity", "WARN")),
-        location=location,
-        expected=expected,
-        actual=evidence_text,
-        suggestion=str(decision.get("suggestion") or suggestion),
-        confidence=confidence,
-        message=str(decision.get("reason") or f"语义审核未通过：{getattr(rule, 'title', '') or rule.rule_id}"),
-    )
 
 
 def _required_clause_finding(rule: RequiredClauseRule) -> AuditFinding:
