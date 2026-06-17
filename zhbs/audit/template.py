@@ -105,8 +105,10 @@ def load_audit_template(path: str) -> AuditTemplate:
 
 def _load_yaml_template(path: Path) -> AuditTemplate:
     with path.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+        data = yaml.safe_load(f)
 
+    if data is None:
+        data = {}
     if not isinstance(data, dict):
         raise ValueError("YAML template root must be a mapping")
 

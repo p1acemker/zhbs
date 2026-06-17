@@ -139,3 +139,14 @@ def test_load_yaml_audit_template_rejects_non_mapping_root(tmp_path: Path) -> No
 
     with pytest.raises(ValueError, match="mapping"):
         load_audit_template(str(template_path))
+
+
+@pytest.mark.parametrize("yaml_text", ["[]\n", "false\n", '""\n'])
+def test_load_yaml_audit_template_rejects_falsey_non_mapping_roots(
+    tmp_path: Path, yaml_text: str
+) -> None:
+    template_path = tmp_path / "template.yaml"
+    template_path.write_text(yaml_text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="mapping"):
+        load_audit_template(str(template_path))
