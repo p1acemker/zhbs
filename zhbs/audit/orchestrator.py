@@ -81,6 +81,7 @@ class AuditOrchestrator:
                 notes.append("未找到标准审核模板，已跳过语句级审核。")
                 summary.update(ZERO_STATEMENT_SUMMARY)
             else:
+                notes.append(f"标准审核模板: {template_path}")
                 template = _load_template(str(template_path))
                 document = self._read_document(str(bid_path))
                 statement_findings, statement_summary, statement_notes = audit_statements(

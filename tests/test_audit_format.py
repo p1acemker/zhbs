@@ -194,6 +194,60 @@ def test_audit_bid_document_skips_statement_audit_when_disabled(tmp_path: Path) 
     assert not any(issue["code"] == "REQ_DELIVERY" for issue in report["issues"])
 
 
+def test_audit_bid_document_uses_default_standard_template_when_no_upload(tmp_path: Path, monkeypatch) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+    default_template = tmp_path / "default.yaml"
+    default_template.write_text(
+        """
+基础信息:
+  template_name: 默认测试模板
+  llm_enabled: false
+必查条款:
+  - rule_id: REQ_DEFAULT_DELIVERY
+    title: 默认交货期响应
+    category: responsiveness
+    severity: ERROR
+    requirement: 必须响应默认交货期
+    keywords: 默认交货期关键字
+    expected_response: 明确响应默认交货期
+    check_mode: keyword
+    suggestion: 补充默认交货期响应。
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_XLSX", tmp_path / "missing.xlsx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_YAML", default_template)
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+    )
+
+    report = result["report"]
+    assert report["summary"]["statement_rules"] == 1
+    assert any(issue["code"] == "REQ_DEFAULT_DELIVERY" for issue in report["issues"])
+    assert any(str(default_template) in note for note in report["notes"])
+
+
+def test_audit_bid_document_skips_statement_audit_when_no_template_available(tmp_path: Path, monkeypatch) -> None:
+    docx = _simple_docx(tmp_path / "bid.docx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_XLSX", tmp_path / "missing.xlsx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_YAML", tmp_path / "missing.yaml")
+
+    result = audit_bid_document(
+        bid_file=str(docx),
+        output_dir=str(tmp_path / "out"),
+        enable_statement_audit=True,
+    )
+
+    report = result["report"]
+    assert report["summary"]["statement_rules"] == 0
+    assert report["summary"]["content_issues"] == 0
+    assert report["summary"]["pricing_rules"] == 0
+    assert report["summary"]["pricing_issues"] == 0
+    assert "未找到标准审核模板，已跳过语句级审核。" in report["notes"]
+
+
 def test_audit_api_returns_docx_report_download(tmp_path: Path) -> None:
     api_server.store = TaskStore(base_dir=tmp_path / "store")
     api_server._ensure_dirs()
