@@ -52,3 +52,56 @@ def test_evidence_finder_finds_patterns_in_text() -> None:
     assert len(matches) == 1
     assert matches[0]["block_id"] == "section-2"
     assert matches[0]["matched"] == "尽量"
+
+
+def test_evidence_finder_clips_long_text_around_match() -> None:
+    document = DocumentIR(
+        source_path="bid.docx",
+        file_type="DOCX",
+        blocks=[
+            Block(
+                block_id="long-section",
+                kind="section",
+                text=f"{'前' * 520}投标保证金{'后' * 80}",
+                page_or_section="3",
+                metadata={"title": "长文本"},
+            )
+        ],
+    )
+    finder = EvidenceFinder(document)
+
+    matches = finder.find_by_keywords(["投标保证金"], limit=1)
+
+    assert len(matches) == 1
+    assert "投标保证金" in matches[0]["text"]
+    assert len(matches[0]["text"]) <= 500
+    assert matches[0]["text"].startswith("...")
+
+
+def test_evidence_finder_compacts_whitespace_in_returned_text() -> None:
+    document = DocumentIR(
+        source_path="bid.docx",
+        file_type="DOCX",
+        blocks=[
+            Block(
+                block_id="spaced-section",
+                kind="section",
+                text="投标\n\n保证金\t  承诺",
+                page_or_section="4",
+                metadata={"title": "空白"},
+            )
+        ],
+    )
+    finder = EvidenceFinder(document)
+
+    matches = finder.find_by_keywords(["保证金"], limit=1)
+
+    assert matches[0]["text"] == "投标 保证金 承诺"
+
+
+def test_evidence_finder_returns_empty_for_zero_limit() -> None:
+    finder = EvidenceFinder(_document())
+
+    assert finder.find_by_keywords(["投标保证金"], limit=0) == []
+    assert finder.find_by_section_hint("质量保证", limit=0) == []
+    assert finder.find_by_patterns(["尽量"], limit=0) == []

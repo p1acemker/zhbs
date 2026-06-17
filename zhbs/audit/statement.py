@@ -14,10 +14,12 @@ class EvidenceFinder:
         self.document = document
 
     def find_by_keywords(self, keywords: List[str], limit: int = 3) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
         return self._find_matches(keywords, limit=limit)
 
     def find_by_section_hint(self, section_hint: str, limit: int = 3) -> List[Dict[str, Any]]:
-        if not section_hint:
+        if limit <= 0 or not section_hint:
             return []
         matches: List[Dict[str, Any]] = []
         for block in self.document.blocks:
@@ -29,6 +31,8 @@ class EvidenceFinder:
         return matches
 
     def find_by_patterns(self, patterns: List[str], limit: int = 3) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
         return self._find_matches(patterns, limit=limit)
 
     def _find_matches(self, needles: List[str], *, limit: int) -> List[Dict[str, Any]]:
@@ -48,14 +52,35 @@ class EvidenceFinder:
             "block_id": block.block_id,
             "page_or_section": block.page_or_section,
             "heading": str(block.metadata.get("title", "")),
-            "text": _clip_text(block.text),
+            "text": _clip_text(block.text, matched),
             "matched": matched,
             "kind": block.kind,
         }
 
 
-def _clip_text(text: str) -> str:
+def _clip_text(text: str, matched: str = "") -> str:
     compacted = " ".join(str(text or "").split())
     if len(compacted) <= 500:
         return compacted
-    return f"{compacted[:500]}..."
+
+    if matched and matched in compacted:
+        match_start = compacted.find(matched)
+        match_end = match_start + len(matched)
+        prefix_needed = match_start > 0
+        suffix_needed = match_end < len(compacted)
+        marker_length = (3 if prefix_needed else 0) + (3 if suffix_needed else 0)
+        body_length = 500 - marker_length
+        before_match = max(0, (body_length - len(matched)) // 2)
+        start = max(0, match_start - before_match)
+        end = start + body_length
+        if end < match_end:
+            end = match_end
+            start = max(0, end - body_length)
+        if end > len(compacted):
+            end = len(compacted)
+            start = max(0, end - body_length)
+        prefix = "..." if start > 0 else ""
+        suffix = "..." if end < len(compacted) else ""
+        return f"{prefix}{compacted[start:end]}{suffix}"
+
+    return f"{compacted[:497]}..."
