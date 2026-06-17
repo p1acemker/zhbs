@@ -105,7 +105,7 @@ def audit_statements(
     for rule in template.required_rules:
         if _needs_semantic(rule.check_mode, enable_llm, template, llm_judge):
             evidence = finder.find_by_keywords(rule.keywords, limit=template.max_evidence_per_rule)
-            if rule.keywords and not evidence:
+            if not evidence:
                 findings.append(_required_clause_finding(rule))
                 continue
             finding = _judge_semantic_rule(rule, evidence, llm_judge, rule.category or "content", notes)
@@ -135,6 +135,9 @@ def audit_statements(
             if not evidence:
                 phrases = [rule.standard_text, *rule.acceptable_variants]
                 evidence = finder.find_by_keywords(phrases, limit=template.max_evidence_per_rule)
+            if not evidence:
+                findings.append(_standard_statement_finding(rule))
+                continue
             finding = _judge_semantic_rule(rule, evidence, llm_judge, "statement", notes)
             if finding is None:
                 statement_passed += 1
@@ -175,7 +178,7 @@ def _judge_semantic_rule(
     category: str,
     notes: List[str],
 ) -> AuditFinding | None:
-    expected = getattr(rule, "expected_response", "") or getattr(rule, "standard_text", "")
+    expected = getattr(rule, "expected_response", "") or getattr(rule, "requirement", "") or getattr(rule, "standard_text", "")
     location = dict(evidence[0]) if evidence else {}
     location["rule_id"] = rule.rule_id
     location["rule_title"] = getattr(rule, "title", "")

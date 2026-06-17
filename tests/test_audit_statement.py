@@ -251,6 +251,16 @@ class MalformedJudge:
         return self.decision
 
 
+class DecisionJudge:
+    def __init__(self, decision):
+        self.decision = decision
+        self.calls = []
+
+    def judge(self, rule, evidence):
+        self.calls.append((rule.rule_id, evidence))
+        return dict(self.decision)
+
+
 def test_audit_statements_uses_llm_for_semantic_required_rule() -> None:
     template = AuditTemplate(
         source_path="template.yaml",
@@ -441,3 +451,122 @@ def test_audit_statements_does_not_call_llm_for_risk_or_pricing_rules() -> None:
     assert summary["statement_rules"] == 2
     assert summary["statement_passed"] == 1
     assert summary["pricing_issues"] == 1
+
+
+def test_audit_statements_required_semantic_rule_with_empty_keywords_requires_evidence() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_NO_ANCHOR",
+                title="无锚点必查条款",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须有可定位的响应内容",
+                keywords=[],
+                expected_response="明确响应",
+                check_mode="keyword_then_semantic",
+                suggestion="补充可定位响应。",
+            )
+        ],
+    )
+    judge = PassingJudge()
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=judge)
+
+    assert notes == []
+    assert judge.calls == []
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "REQ_NO_ANCHOR"
+    assert findings[0].severity == "ERROR"
+    assert "未找到" in findings[0].message
+
+
+def test_audit_statements_standard_semantic_rule_requires_evidence_anchor() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        standard_rules=[
+            StandardStatementRule(
+                rule_id="STD_DELIVERY",
+                title="交货期标准语句",
+                section_hint="交货期响应",
+                standard_text="我方承诺满足招标文件交货期要求。",
+                acceptable_variants=["满足交货期要求"],
+                check_mode="semantic",
+                severity="ERROR",
+                suggestion="补充交货期标准响应。",
+            )
+        ],
+    )
+    judge = PassingJudge()
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=judge)
+
+    assert notes == []
+    assert judge.calls == []
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "STD_DELIVERY"
+    assert findings[0].severity == "ERROR"
+    assert "未找到标准语句" in findings[0].message
+
+
+def test_audit_statements_required_semantic_finding_expected_falls_back_to_requirement() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+    judge = DecisionJudge({"passed": False, "reason": "响应不够明确"})
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=judge)
+
+    assert notes == []
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "REQ_BOND"
+    assert findings[0].expected == "必须明确响应投标保证金"
+
+
+def test_audit_statements_uses_semantic_judge_for_standard_rules_with_evidence() -> None:
+    for decision, expected_passed, expected_findings in (
+        ({"passed": False, "reason": "标准语句不等价"}, 0, ["STD_BOND"]),
+        ({"passed": True}, 1, []),
+    ):
+        template = AuditTemplate(
+            source_path="template.yaml",
+            llm_enabled=True,
+            standard_rules=[
+                StandardStatementRule(
+                    rule_id="STD_BOND",
+                    title="保证金标准语句",
+                    section_hint="商务响应",
+                    standard_text="我方承诺按招标文件要求提交投标保证金。",
+                    acceptable_variants=[],
+                    check_mode="semantic",
+                    severity="ERROR",
+                    suggestion="补充保证金标准响应。",
+                )
+            ],
+        )
+        judge = DecisionJudge(decision)
+
+        findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=judge)
+
+        assert notes == []
+        assert [rule_id for rule_id, _ in judge.calls] == ["STD_BOND"]
+        assert [finding.check_id for finding in findings] == expected_findings
+        assert summary["statement_rules"] == 1
+        assert summary["statement_passed"] == expected_passed
