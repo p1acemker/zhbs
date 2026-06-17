@@ -40,7 +40,7 @@ def _table_to_text_rows(table) -> List[List[str]]:
     for row in table.rows:
         cells = []
         for cell in row.cells:
-            text = cell.get_text(separator=" ", strip=True)
+            text = cell.text.strip()
             text = re.sub(r"\s+", " ", text)
             cells.append(text)
         if cells:
@@ -123,7 +123,7 @@ def docx_to_text(docx_path: str) -> List[str]:
                 continue
 
             level = _get_heading_level(para)
-            text = para.get_text(strip=True)
+            text = para.text.strip()
 
             if level == 1 and text:
                 # 新的顶级章节 → 刷新当前段落
@@ -154,7 +154,7 @@ def docx_to_text(docx_path: str) -> List[str]:
 
     if not sections:
         # 无标题结构时，将全部内容作为一个段落返回
-        all_text = "\n".join(p.get_text(strip=True) for p in doc.paragraphs if p.get_text(strip=True))
+        all_text = "\n".join(p.text.strip() for p in doc.paragraphs if p.text.strip())
         if all_text:
             sections.append(all_text)
 

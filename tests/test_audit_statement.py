@@ -290,7 +290,7 @@ def test_audit_statements_uses_llm_for_semantic_required_rule() -> None:
     assert "弱化" in findings[0].message
 
 
-def test_audit_statements_downgrades_llm_failure_to_warning() -> None:
+def test_audit_statements_preserves_rule_severity_on_llm_failure() -> None:
     template = AuditTemplate(
         source_path="template.yaml",
         llm_enabled=True,
@@ -313,7 +313,7 @@ def test_audit_statements_downgrades_llm_failure_to_warning() -> None:
 
     assert summary["statement_rules"] == 1
     assert findings[0].check_id == "STATEMENT_LLM_FAILED"
-    assert findings[0].severity == "WARN"
+    assert findings[0].severity == "ERROR"
     assert "llm unavailable" in notes[0]
 
 
@@ -347,7 +347,7 @@ def test_audit_statements_required_semantic_rule_reports_missing_keywords_before
     assert "未找到" in findings[0].message
 
 
-def test_audit_statements_downgrades_malformed_llm_response_to_warning() -> None:
+def test_audit_statements_preserves_rule_severity_on_malformed_llm_response() -> None:
     template = AuditTemplate(
         source_path="template.yaml",
         llm_enabled=True,
@@ -371,7 +371,7 @@ def test_audit_statements_downgrades_malformed_llm_response_to_warning() -> None
 
         assert summary["statement_passed"] == 0
         assert findings[0].check_id == "STATEMENT_LLM_FAILED"
-        assert findings[0].severity == "WARN"
+        assert findings[0].severity == "ERROR"
         assert "REQ_BOND" in findings[0].message
         assert "语义审核失败" in notes[0]
 
@@ -401,6 +401,35 @@ def test_audit_statements_semantic_passed_decision_counts_as_passed() -> None:
     assert notes == []
     assert summary["statement_rules"] == 1
     assert summary["statement_passed"] == 1
+
+
+def test_audit_statements_reports_semantic_rule_unavailable_without_judge() -> None:
+    template = AuditTemplate(
+        source_path="template.yaml",
+        llm_enabled=True,
+        required_rules=[
+            RequiredClauseRule(
+                rule_id="REQ_BOND",
+                title="投标保证金响应",
+                category="responsiveness",
+                severity="ERROR",
+                requirement="必须明确响应投标保证金",
+                keywords=["投标保证金"],
+                expected_response="明确承诺提交投标保证金",
+                check_mode="keyword_then_semantic",
+                suggestion="补充明确承诺。",
+            )
+        ],
+    )
+
+    findings, summary, notes = audit_statements(_document(), template, enable_llm=True, llm_judge=None)
+
+    assert summary["statement_rules"] == 1
+    assert summary["statement_passed"] == 0
+    assert findings[0].check_id == "STATEMENT_LLM_UNAVAILABLE"
+    assert findings[0].category == "responsiveness"
+    assert findings[0].severity == "ERROR"
+    assert "REQ_BOND" in notes[0]
 
 
 def test_audit_statements_does_not_call_llm_for_risk_or_pricing_rules() -> None:

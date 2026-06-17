@@ -103,10 +103,13 @@ def audit_statements(
     pricing_issues = 0
 
     for rule in template.required_rules:
-        if _needs_semantic(rule.check_mode, enable_llm, template, llm_judge):
+        if _semantic_requested(rule.check_mode, enable_llm, template):
             evidence = finder.find_by_keywords(rule.keywords, limit=template.max_evidence_per_rule)
             if not evidence:
                 findings.append(_required_clause_finding(rule))
+                continue
+            if llm_judge is None:
+                findings.append(_semantic_unavailable_finding(rule, evidence, rule.category or "content", notes))
                 continue
             finding = _judge_semantic_rule(rule, evidence, llm_judge, rule.category or "content", notes)
             if finding is None:
@@ -128,7 +131,7 @@ def audit_statements(
         findings.append(_risk_statement_finding(rule, matches[0]))
 
     for rule in template.standard_rules:
-        if _needs_semantic(rule.check_mode, enable_llm, template, llm_judge):
+        if _semantic_requested(rule.check_mode, enable_llm, template):
             evidence = []
             if rule.section_hint:
                 evidence = finder.find_by_section_hint(rule.section_hint, limit=template.max_evidence_per_rule)
@@ -137,6 +140,9 @@ def audit_statements(
                 evidence = finder.find_by_keywords(phrases, limit=template.max_evidence_per_rule)
             if not evidence:
                 findings.append(_standard_statement_finding(rule))
+                continue
+            if llm_judge is None:
+                findings.append(_semantic_unavailable_finding(rule, evidence, "statement", notes))
                 continue
             finding = _judge_semantic_rule(rule, evidence, llm_judge, "statement", notes)
             if finding is None:
@@ -167,8 +173,32 @@ def audit_statements(
     return findings, summary, notes
 
 
-def _needs_semantic(check_mode: str, enable_llm: bool, template: AuditTemplate, llm_judge: Any) -> bool:
-    return "semantic" in check_mode and enable_llm and template.llm_enabled and llm_judge is not None
+def _semantic_requested(check_mode: str, enable_llm: bool, template: AuditTemplate) -> bool:
+    return "semantic" in check_mode and enable_llm and template.llm_enabled
+
+
+def _semantic_unavailable_finding(
+    rule: RequiredClauseRule | StandardStatementRule,
+    evidence: List[Dict[str, Any]],
+    category: str,
+    notes: List[str],
+) -> AuditFinding:
+    expected = getattr(rule, "expected_response", "") or getattr(rule, "requirement", "") or getattr(rule, "standard_text", "")
+    location = dict(evidence[0]) if evidence else {}
+    location["rule_id"] = rule.rule_id
+    location["rule_title"] = getattr(rule, "title", "")
+    notes.append(f"语义审核不可用：{rule.rule_id} {getattr(rule, 'title', '')}")
+    return AuditFinding(
+        check_id="STATEMENT_LLM_UNAVAILABLE",
+        category=category,
+        severity=getattr(rule, "severity", "WARN"),
+        location=location,
+        expected=expected,
+        actual="未执行语义审核",
+        suggestion=getattr(rule, "suggestion", ""),
+        confidence=0.0,
+        message=f"语义审核不可用，无法确认规则是否通过：{getattr(rule, 'title', '') or rule.rule_id}",
+    )
 
 
 def _judge_semantic_rule(
@@ -214,7 +244,7 @@ def _judge_semantic_rule(
         return AuditFinding(
             check_id="STATEMENT_LLM_FAILED",
             category=category,
-            severity="WARN",
+            severity=getattr(rule, "severity", "WARN"),
             location=location,
             expected=expected,
             actual="大模型语义判断失败",

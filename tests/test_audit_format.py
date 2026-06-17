@@ -430,6 +430,7 @@ def test_audit_bid_document_uses_default_standard_template_when_no_upload(tmp_pa
     report = result["report"]
     assert report["summary"]["statement_rules"] == 1
     assert any(issue["code"] == "REQ_DEFAULT_DELIVERY" for issue in report["issues"])
+    assert any(note.startswith("审核规则配置:") for note in report["notes"])
     assert any(str(default_template) in note for note in report["notes"])
 
 
@@ -483,6 +484,40 @@ def test_audit_api_returns_docx_report_download(tmp_path: Path, monkeypatch) -> 
     assert result is not None
     assert "docx_report" in result["files"]
     assert any(item["label"] == "docx_report" for item in result["downloads"])
+
+
+def test_audit_api_uses_default_template_with_real_docx_reader(tmp_path: Path) -> None:
+    api_server.store = TaskStore(base_dir=tmp_path / "store-default-template")
+    api_server._ensure_dirs()
+    docx = _simple_docx(tmp_path / "bid.docx")
+    client = TestClient(api_server.app)
+
+    with docx.open("rb") as f:
+        response = client.post(
+            "/api/v1/audit",
+            files={"file": ("bid.docx", f, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        )
+
+    assert response.status_code == 200
+    audit_id = response.json()["audit_id"]
+    result = None
+    last_status = None
+    for _ in range(40):
+        status = client.get(f"/api/v1/audits/{audit_id}")
+        assert status.status_code == 200
+        last_status = status.json()
+        if last_status["status"] == "succeeded":
+            result_response = client.get(f"/api/v1/audits/{audit_id}/result")
+            assert result_response.status_code == 200
+            result = result_response.json()
+            break
+        if last_status["status"] == "failed":
+            break
+        time.sleep(0.1)
+
+    assert result is not None, last_status
+    assert result["summary"]["statement_rules"] > 0
+    assert any("audit_templates" in note for note in result["notes"])
 
 
 def test_audit_api_accepts_standard_template_file(tmp_path: Path, monkeypatch) -> None:

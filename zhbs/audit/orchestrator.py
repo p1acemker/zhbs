@@ -39,7 +39,7 @@ class AuditOrchestrator:
     ) -> AuditReport:
         bid_path = Path(bid_file)
         rules = load_rule_profile(requirements_file)
-        notes = [f"瀹℃牳瑙勫垯閰嶇疆: {rules.get('profile_path', '')}"]
+        notes = [f"审核规则配置: {rules.get('profile_path', '')}"]
         notes.extend(rules.get("notes", []))
 
         format_result = audit_format_docx(
