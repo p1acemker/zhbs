@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List
 
 from zhbs.document.models import Block, DocumentIR
@@ -14,10 +13,10 @@ class EvidenceFinder:
     def __init__(self, document: DocumentIR) -> None:
         self.document = document
 
-    def find_by_keywords(self, keywords: List[str], *, limit: int = 3) -> List[Dict[str, Any]]:
+    def find_by_keywords(self, keywords: List[str], limit: int = 3) -> List[Dict[str, Any]]:
         return self._find_matches(keywords, limit=limit)
 
-    def find_by_section_hint(self, section_hint: str, *, limit: int = 3) -> List[Dict[str, Any]]:
+    def find_by_section_hint(self, section_hint: str, limit: int = 3) -> List[Dict[str, Any]]:
         if not section_hint:
             return []
         matches: List[Dict[str, Any]] = []
@@ -29,7 +28,7 @@ class EvidenceFinder:
                     break
         return matches
 
-    def find_by_patterns(self, patterns: List[str], *, limit: int = 3) -> List[Dict[str, Any]]:
+    def find_by_patterns(self, patterns: List[str], limit: int = 3) -> List[Dict[str, Any]]:
         return self._find_matches(patterns, limit=limit)
 
     def _find_matches(self, needles: List[str], *, limit: int) -> List[Dict[str, Any]]:
@@ -56,7 +55,7 @@ class EvidenceFinder:
 
 
 def _clip_text(text: str) -> str:
-    compacted = re.sub(r"\s+", " ", text).strip()
+    compacted = " ".join(str(text or "").split())
     if len(compacted) <= 500:
         return compacted
     return f"{compacted[:500]}..."

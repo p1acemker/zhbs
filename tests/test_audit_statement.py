@@ -27,6 +27,15 @@ def test_evidence_finder_finds_keyword_matches_with_limit() -> None:
     assert "投标保证金" in matches[0]["text"]
 
 
+def test_evidence_finder_accepts_positional_limit() -> None:
+    finder = EvidenceFinder(_document())
+
+    matches = finder.find_by_keywords(["投标保证金"], 1)
+
+    assert len(matches) == 1
+    assert matches[0]["block_id"] == "section-1"
+
+
 def test_evidence_finder_finds_section_hint_before_keywords() -> None:
     finder = EvidenceFinder(_document())
 
