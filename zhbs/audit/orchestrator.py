@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import yaml
-from docx import Document
 
 from zhbs.audit.format_checker import audit_format_docx
 from zhbs.audit.models import AuditReport
@@ -24,7 +23,6 @@ from zhbs.audit.template import (
     load_audit_template,
     resolve_template_path,
 )
-from zhbs.document.models import Block, DocumentIR
 from zhbs.document.reader import DocumentReader
 
 
@@ -83,7 +81,7 @@ class AuditOrchestrator:
             else:
                 notes.append(f"标准审核模板: {template_path}")
                 template = _load_template(str(template_path))
-                document = self._read_document(str(bid_path))
+                document = self.reader.read(str(bid_path))
                 statement_findings, statement_summary, statement_notes = audit_statements(
                     document,
                     template,
@@ -110,44 +108,12 @@ class AuditOrchestrator:
             notes=notes,
         )
 
-    def _read_document(self, path: str) -> DocumentIR:
-        try:
-            return self.reader.read(path)
-        except AttributeError as exc:
-            if "get_text" not in str(exc) or Path(path).suffix.lower() != ".docx":
-                raise
-            return _read_docx_fallback(path)
-
 
 def _format_issue(issue: Dict[str, Any]) -> Dict[str, Any]:
     normalized = dict(issue)
     normalized["category"] = "format"
     normalized["suggestion"] = normalized.get("suggestion") or issue_suggestion(normalized)
     return normalized
-
-
-def _read_docx_fallback(path: str) -> DocumentIR:
-    doc = Document(path)
-    blocks = []
-    for index, paragraph in enumerate(doc.paragraphs, start=1):
-        text = paragraph.text.strip()
-        if not text:
-            continue
-        blocks.append(
-            Block(
-                block_id=f"paragraph-{index}",
-                kind="paragraph",
-                text=text,
-                page_or_section=str(index),
-                metadata={"title": text[:120]},
-            )
-        )
-    return DocumentIR(
-        source_path=str(path),
-        file_type="DOCX",
-        blocks=blocks,
-        metadata={"paragraph_count": len(blocks), "reader": "python-docx-fallback"},
-    )
 
 
 def _load_template(path: str) -> AuditTemplate:

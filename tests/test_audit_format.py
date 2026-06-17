@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from zhbs import api_server
 from zhbs.audit import audit_bid_document
 from zhbs.audit.format_checker import audit_format_docx
+from zhbs.document.models import Block, DocumentIR
 from zhbs.tasks import TaskStore
 
 
@@ -39,6 +40,26 @@ def _set_outline_level(paragraph, level: int) -> None:
     outline = OxmlElement("w:outlineLvl")
     outline.set(qn("w:val"), str(level - 1))
     ppr.append(outline)
+
+
+def _patch_document_reader(monkeypatch, docx: Path, text: str = "无匹配响应内容") -> None:
+    def fake_read(self, path: str) -> DocumentIR:
+        assert path == str(docx)
+        return DocumentIR(
+            source_path=path,
+            file_type="DOCX",
+            blocks=[
+                Block(
+                    block_id="section-1",
+                    kind="section",
+                    text=text,
+                    page_or_section="1",
+                    metadata={"title": "测试章节"},
+                )
+            ],
+        )
+
+    monkeypatch.setattr("zhbs.document.reader.DocumentReader.read", fake_read)
 
 
 def test_fake_docx_returns_package_error(tmp_path: Path) -> None:
@@ -115,8 +136,10 @@ def test_heading_detection_uses_style_and_outline_before_number_text(tmp_path: P
     assert section_levels["四级大纲标题"] == 4
 
 
-def test_audit_bid_document_can_generate_docx_report(tmp_path: Path) -> None:
+def test_audit_bid_document_can_generate_docx_report(tmp_path: Path, monkeypatch) -> None:
     docx = _simple_docx(tmp_path / "bid.docx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_XLSX", tmp_path / "missing.xlsx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_YAML", tmp_path / "missing.yaml")
 
     result = audit_bid_document(
         bid_file=str(docx),
@@ -133,6 +156,7 @@ def test_audit_bid_document_can_generate_docx_report(tmp_path: Path) -> None:
 
 def test_audit_bid_document_runs_statement_audit_with_standard_template(tmp_path: Path, monkeypatch) -> None:
     docx = _simple_docx(tmp_path / "bid.docx")
+    _patch_document_reader(monkeypatch, docx)
     template = tmp_path / "standard.yaml"
     template.write_text(
         """
@@ -196,6 +220,7 @@ def test_audit_bid_document_skips_statement_audit_when_disabled(tmp_path: Path) 
 
 def test_audit_bid_document_uses_default_standard_template_when_no_upload(tmp_path: Path, monkeypatch) -> None:
     docx = _simple_docx(tmp_path / "bid.docx")
+    _patch_document_reader(monkeypatch, docx)
     default_template = tmp_path / "default.yaml"
     default_template.write_text(
         """
@@ -248,9 +273,11 @@ def test_audit_bid_document_skips_statement_audit_when_no_template_available(tmp
     assert "未找到标准审核模板，已跳过语句级审核。" in report["notes"]
 
 
-def test_audit_api_returns_docx_report_download(tmp_path: Path) -> None:
+def test_audit_api_returns_docx_report_download(tmp_path: Path, monkeypatch) -> None:
     api_server.store = TaskStore(base_dir=tmp_path / "store")
     api_server._ensure_dirs()
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_XLSX", tmp_path / "missing.xlsx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_YAML", tmp_path / "missing.yaml")
     docx = _simple_docx(tmp_path / "bid.docx")
     client = TestClient(api_server.app)
 
