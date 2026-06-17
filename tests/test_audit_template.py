@@ -83,6 +83,24 @@ def test_resolve_template_path_uses_uploaded_path_first(tmp_path: Path) -> None:
     assert resolve_template_path(str(uploaded)) == uploaded
 
 
+def test_resolve_template_path_falls_back_to_default_yaml(tmp_path: Path, monkeypatch) -> None:
+    default_xlsx = tmp_path / "default.xlsx"
+    default_yaml = tmp_path / "default.yaml"
+    default_yaml.write_text("基础信息:\n  template_name: 默认模板\n", encoding="utf-8")
+
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_XLSX", default_xlsx)
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_YAML", default_yaml)
+
+    assert resolve_template_path(None) == default_yaml
+
+
+def test_resolve_template_path_returns_none_when_no_default_template(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_XLSX", tmp_path / "missing.xlsx")
+    monkeypatch.setattr("zhbs.audit.template.DEFAULT_TEMPLATE_YAML", tmp_path / "missing.yaml")
+
+    assert resolve_template_path(None) is None
+
+
 def test_load_audit_template_rejects_unknown_suffix(tmp_path: Path) -> None:
     template_path = tmp_path / "template.txt"
     template_path.write_text("bad", encoding="utf-8")

@@ -1,0 +1,52 @@
+基础信息:
+  template_name: 公司默认投标文件审核模板
+  version: "1.0"
+  description: 默认启用响应性、风险语句和标准承诺检查
+  llm_enabled: true
+  max_evidence_per_rule: 3
+
+必查条款:
+  - rule_id: REQ_BID_BOND
+    title: 投标保证金响应
+    category: responsiveness
+    severity: ERROR
+    requirement: 投标文件应明确响应投标保证金要求。
+    keywords: 投标保证金；保证金
+    expected_response: 明确说明按招标文件要求提交投标保证金。
+    check_mode: keyword_then_semantic
+    suggestion: 补充“我方承诺按招标文件要求提交投标保证金”的明确响应。
+  - rule_id: REQ_DELIVERY
+    title: 交货期响应
+    category: responsiveness
+    severity: ERROR
+    requirement: 投标文件应明确响应交货期或供货期。
+    keywords: 交货期；供货期；供货时间
+    expected_response: 明确承诺满足招标文件交货期要求。
+    check_mode: keyword_then_semantic
+    suggestion: 补充交货期响应承诺，并避免使用模糊时间表述。
+
+风险语句:
+  - rule_id: RISK_WEAK_COMMITMENT
+    title: 弱承诺表达
+    severity: WARN
+    forbidden_patterns: 尽量；原则上；视情况；酌情
+    risk_reason: 这些表达会削弱投标承诺的确定性。
+    suggestion: 将弱承诺表达改为明确承诺。
+
+标准语句:
+  - rule_id: STD_QUALITY
+    title: 质量承诺
+    section_hint: 质量保证
+    standard_text: 我方承诺所供产品质量满足招标文件及合同要求。
+    acceptable_variants: 所供产品质量满足招标文件要求；产品质量满足合同要求
+    check_mode: semantic
+    severity: ERROR
+    suggestion: 补充明确的质量承诺语句。
+
+报价一致性:
+  - rule_id: PRICE_TOTAL_PRESENT
+    title: 报价总价字段存在
+    field_names: 投标总价；报价合计
+    check_mode: presence
+    severity: WARN
+    suggestion: 核对投标总价、报价合计等金额字段是否完整一致。
